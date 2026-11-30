@@ -339,14 +339,14 @@ export default function ChatSidebar({
               return (
                 <UserListItem
                   user={user}
+                  isCurrentUser={false}
                   key={`user-${user.id}`}
                   currentUserId={currentUserId}
                   isOpening={openingUserId === user.id}
-                  isCurrentUser={false}
+                  isDeletedForMe={conversation?.is_deleted_for_me}
                   lastMessageType={conversation?.last_message_type}
                   lastMessageAt={conversation?.last_message_timestamp ?? null}
                   isDeletedForEveryone={conversation?.is_deleted_for_everyone}
-                  isDeletedForMe={conversation?.is_deleted_for_me}
                   lastMessageSenderId={
                     conversation?.last_message_sender ?? null
                   }

@@ -23,6 +23,7 @@ export default function MessageItem({
   message,
   isMine,
   isGroup,
+  currentUserId,
   groupMessages,
   onEditRequest,
   onReply,
@@ -35,11 +36,17 @@ export default function MessageItem({
 
   const { mutateAsync: deleteMessage, isPending: isDeleting } =
     useDeleteMessage();
-  const { mutate: saveReaction } = useSaveMessageReaction();
+  const {
+    mutate: saveReaction,
+    isPending: isSavingReaction,
+  } = useSaveMessageReaction(currentUserId, message.id);
 
   const { data: quickReactions = ["👍", "❤️", "😂", "😮", "🙏", "🔥"] } =
     useMyTopReactions();
-  const { data: reactionData } = useMessageReactions(message.id);
+  const { data: reactionData } = useMessageReactions(
+    message.id,
+    currentUserId,
+  );
   const reactionCounts = reactionData?.counts ?? {};
   const myReactions = reactionData?.myEmojis ?? [];
 
@@ -63,9 +70,13 @@ export default function MessageItem({
   const isDeleted = message.is_deleted_for_everyone || message.deleted_for_me;
 
   const handleReaction = (emoji: string) => {
+    if (isSavingReaction) return;
+
     saveReaction({
       messageId: message.id,
+      conversationId: message.conversation_id,
       emoji,
+      remove: myReactions.includes(emoji),
     });
   };
 
@@ -176,8 +187,14 @@ export default function MessageItem({
       }`}
     >
       <div className="relative w-fit min-w-30 max-w-[75%]">
+        {isGroup && !isMine && (
+          <p className="mb-1 px-2 text-xs font-semibold text-chart-4">
+            {message.sender_profile?.full_name ||
+              message.sender_profile?.username ||
+              "Unknown member"}
+          </p>
+        )}
         {/* Message context menu */}
-        {/* {message.message_type !== "sticker" && ( */}
         <MessageContextMenu
           isMine={isMine}
           message={message}
@@ -193,13 +210,6 @@ export default function MessageItem({
         {/* )} */}
 
         {/* Message bubble */}
-        {isGroup && !isMine && (
-          <p className="mb-1 px-2 text-xs font-semibold text-chart-4">
-            {message.sender_profile?.full_name ||
-              message.sender_profile?.username ||
-              "Unknown member"}
-          </p>
-        )}
         <div
           className={`relative rounded-[18px] shadow-sm ${
             isMine
@@ -390,8 +400,9 @@ export default function MessageItem({
                   type="button"
                   aria-label={`${count} reactions with ${emoji}`}
                   aria-pressed={myReactions.includes(emoji)}
+                  disabled={isSavingReaction}
                   onClick={() => handleReaction(emoji)}
-                  className={`flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-xs shadow-sm transition hover:bg-accent ${
+                  className={`flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-xs shadow-sm transition hover:bg-accent disabled:cursor-wait ${
                     myReactions.includes(emoji)
                       ? "border-chart-4 bg-chart-4/10 text-chart-4"
                       : "border-border bg-background"

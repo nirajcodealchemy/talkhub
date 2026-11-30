@@ -69,18 +69,16 @@ export default function LoginPage() {
         password: data.password,
       });
 
-      if (result?.user) {
-        router.push("/chat");
-        setData({
-          email: "",
-          password: "",
-        });
+      if (!result.user) {
+        throw new Error("Unable to authenticate user.");
       }
+
+      // Keep the login loading state visible until navigation unmounts this page.
+      router.replace("/chat");
     } catch (err: unknown) {
       console.error(t("loginFailed"), err);
 
       setSubmitError(err instanceof Error ? err.message : t("message"));
-    } finally {
       setLoading(false);
     }
   };

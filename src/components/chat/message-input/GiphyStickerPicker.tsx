@@ -61,8 +61,8 @@ export default function GiphyStickerPicker({ onSelect }: GiphyProps) {
             onClick={() => setType("stickers")}
             className={
               type === "stickers"
-                ? "rounded-full bg-primary px-3 py-1 text-primary-foreground"
-                : "rounded-full px-3 py-1"
+                ? "rounded-full cursor-pointer bg-primary px-3 py-1 text-primary-foreground"
+                : "rounded-full cursor-pointer px-3 py-1"
             }
           >
             Stickers
@@ -73,8 +73,8 @@ export default function GiphyStickerPicker({ onSelect }: GiphyProps) {
             onClick={() => setType("gifs")}
             className={
               type === "gifs"
-                ? "rounded-full bg-primary px-3 py-1 text-primary-foreground"
-                : "rounded-full px-3 py-1"
+                ? "rounded-full bg-primary cursor-pointer px-3 py-1 text-primary-foreground"
+                : "rounded-full cursor-pointer px-3 py-1"
             }
           >
             GIFs
@@ -95,7 +95,10 @@ export default function GiphyStickerPicker({ onSelect }: GiphyProps) {
             className="min-w-0 flex-1 rounded-md border bg-background px-3 py-2 text-sm"
           />
 
-          <button type="submit" className="rounded-md border px-3 py-2 text-sm">
+          <button
+            type="submit"
+            className="rounded-md cursor-pointer border px-3 py-2 text-sm"
+          >
             Search
           </button>
         </form>

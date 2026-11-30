@@ -3,8 +3,17 @@
 import { createClient } from "@/src/lib";
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import type { ChatConversation } from "../types";
+import {
+  applyMessageReactionChange,
+  type MessageReactionData,
+  type MessageReactionRow,
+} from "./useMessageReaction";
 
-export function useRealtimeMessages(conversationId: string | null) {
+export function useRealtimeMessages(
+  conversationId: string | null,
+  currentUserId: string,
+) {
   const supabase = useMemo(() => createClient(), []);
   const queryClient = useQueryClient();
 
@@ -28,6 +37,37 @@ export function useRealtimeMessages(conversationId: string | null) {
           });
         },
       )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "message_reactions",
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        (payload) => {
+          const isDelete = payload.eventType === "DELETE";
+          const reaction = (isDelete ? payload.old : payload.new) as
+            | MessageReactionRow
+            | undefined;
+
+          if (!reaction?.message_id || !reaction.user_id) return;
+
+          const queryKey = [
+            "message-reactions",
+            reaction.message_id,
+            currentUserId,
+          ] as const;
+
+          // Only update reaction data already used by a rendered message.
+          // No follow-up SELECT/refetch is needed for realtime synchronization.
+          queryClient.setQueryData<MessageReactionData>(queryKey, (current) =>
+            current
+              ? applyMessageReactionChange(current, reaction, isDelete)
+              : current,
+          );
+        },
+      )
       .subscribe((status) => {
         console.log("Messages realtime status:", status);
       });
@@ -35,7 +75,7 @@ export function useRealtimeMessages(conversationId: string | null) {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [conversationId, queryClient, supabase]);
+  }, [conversationId, currentUserId, queryClient, supabase]);
 }
 
 export function useRealtimeConversations(userId: string) {
@@ -185,7 +225,7 @@ export function useRealtimeConversations(userId: string) {
             // Update the latest message indicators immediately.
             queryClient.setQueryData(
               conversationKey,
-              (old: any[] | undefined) => {
+              (old: ChatConversation[] | undefined) => {
                 if (!old) return old;
 
                 return old.map((conversation) => {
@@ -223,6 +263,17 @@ export function useRealtimeConversations(userId: string) {
                 exact: true,
               });
 
+              refreshConversations();
+            }
+
+            // Read receipts change this user's unread count when the updated
+            // message was received from someone else. Keep inactive chat
+            // caches stale too, so they refresh when opened again.
+            if (updated.read_at && updated.sender_id !== userId) {
+              void queryClient.invalidateQueries({
+                queryKey: ["messages", updated.conversation_id],
+                exact: true,
+              });
               refreshConversations();
             }
           },

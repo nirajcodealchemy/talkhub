@@ -63,17 +63,6 @@ export default function EditProfileModal({
     };
   }, [isOpen, userId]);
 
-  // useEffect(() => {
-  //   if (!selectedFile) {
-  //     setPreview("");
-  //     return;
-  //   }
-
-  //   const objectUrl = URL.createObjectURL(selectedFile);
-  //   setPreview(objectUrl);
-
-  //   return () => URL.revokeObjectURL(objectUrl);
-  // }, [selectedFile]);
   const preview = useMemo(() => {
     if (!selectedFile) return "";
 

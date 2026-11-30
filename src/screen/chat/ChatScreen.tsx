@@ -3,7 +3,7 @@
 import { createClient } from "@/src/lib";
 import { useTranslations } from "next-intl";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatSidebar, ChatWindow, MessageIcon } from "@/src/components";
 import { ChatConversation, ChatMessage, ChatScreenProps } from "@/src/types";
 import {
@@ -37,7 +37,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
 
   const conversations = (dbConversations ?? []) as ChatConversation[];
 
-  const { mutateAsync: sendMessage } = useSendMessage();
+  const { mutateAsync: sendMessage } = useSendMessage(currentUserId);
   const { mutateAsync: sendAttachment } = useSendAttachment();
   const { mutateAsync: sendImageGroup } = useSendImageGroup();
 
@@ -49,6 +49,8 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   const [selectedId, setSelectedId] = useState<string>("");
 
   const previousUserId = useRef(currentUserId);
+  const readRequestsRef = useRef(new Set<string>());
+  const failedReadRequestsRef = useRef(new Set<string>());
 
   useEffect(() => {
     if (previousUserId.current === currentUserId) return;
@@ -66,6 +68,8 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
       });
     }
 
+    failedReadRequestsRef.current.clear();
+
     // Clear cached message queries to prevent old messages appearing.
     queryClient.removeQueries({
       queryKey: ["messages"],
@@ -76,91 +80,122 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   // const { data: dbMessages } = useMessages(selectedId);
   const {
     data: messagesData,
+    isLoading: isMessagesLoading,
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
-  } = useMessages(selectedId);
+  } = useMessages(selectedId, currentUserId);
 
   const dbMessages = useMemo(
     () => messagesData?.pages.slice().reverse().flat() ?? [],
     [messagesData],
   );
 
-  useRealtimeMessages(selectedId || null);
+  useRealtimeMessages(selectedId || null, currentUserId);
 
-  // MARK INCOMING MESSAGES AS READ
-  useEffect(() => {
-    if (!selectedId || !currentUserId || !dbMessages?.length) return;
+  const markConversationRead = useCallback(
+    async (conversationId: string) => {
+      if (
+        !conversationId ||
+        !currentUserId ||
+        readRequestsRef.current.has(conversationId) ||
+        failedReadRequestsRef.current.has(conversationId)
+      ) {
+        return;
+      }
 
-    const unreadMessages = dbMessages.filter(
-      (message) => message.sender_id !== currentUserId && !message.read_at,
-    );
+      const conversationKey = ["conversations", currentUserId] as const;
+      const messagesKey = ["messages", conversationId] as const;
+      const cachedConversations = queryClient.getQueryData<ChatConversation[]>(
+        conversationKey,
+      );
+      const cachedMessages = queryClient.getQueryData<{
+        pages: ChatMessage[][];
+        pageParams: unknown[];
+      }>(messagesKey);
+      const conversationHasUnread =
+        (cachedConversations?.find((item) => item.id === conversationId)
+          ?.unread_count ?? 0) > 0;
+      const messagesHaveUnread =
+        cachedMessages?.pages.some((page) =>
+          page.some(
+            (message) =>
+              message.sender_id !== currentUserId && !message.read_at,
+          ),
+        ) ?? false;
 
-    if (unreadMessages.length === 0) return;
+      if (!conversationHasUnread && !messagesHaveUnread) return;
 
-    // 1. Immediately update React Query cache
-    queryClient.setQueryData(
-      ["conversations", currentUserId],
-      (oldData: ChatConversation[] | undefined) => {
-        if (!oldData) return oldData;
+      readRequestsRef.current.add(conversationId);
+      const readAt = new Date().toISOString();
 
-        return oldData.map((conversation) => {
-          if (conversation.id !== selectedId) return conversation;
+      // Update the sidebar and any cached message page immediately. The RPC
+      // runs independently of the selected conversation, so switching chats
+      // cannot cancel this conversation's read receipt.
+      queryClient.setQueryData(
+        conversationKey,
+        (oldData: ChatConversation[] | undefined) =>
+          oldData?.map((conversation) =>
+            conversation.id === conversationId
+              ? {
+                  ...conversation,
+                  unread_count: 0,
+                  last_message_read:
+                    conversation.last_message_sender !== currentUserId
+                      ? true
+                      : conversation.last_message_read,
+                }
+              : conversation,
+          ),
+      );
+      queryClient.setQueryData(
+        messagesKey,
+        (
+          oldData:
+            | { pages: ChatMessage[][]; pageParams: unknown[] }
+            | undefined,
+        ) =>
+          oldData
+            ? {
+                ...oldData,
+                pages: oldData.pages.map((page) =>
+                  page.map((message) =>
+                    message.sender_id !== currentUserId && !message.read_at
+                      ? { ...message, read_at: readAt, status: "read" }
+                      : message,
+                  ),
+                ),
+              }
+            : oldData,
+      );
 
-          return {
-            ...conversation,
-            unread_count: 0,
-            messages: conversation.messages.map((message) =>
-              message.sender_id !== currentUserId && !message.read_at
-                ? {
-                    ...message,
-                    read_at: new Date().toISOString(),
-                    status: "read",
-                  }
-                : message,
-            ),
-            last_message_read:
-              conversation.last_message_sender !== currentUserId
-                ? true
-                : conversation.last_message_read,
-          };
-        });
-      },
-    );
-
-    // 2. Update database in background
-    let cancelled = false;
-
-    const markMessagesAsRead = async () => {
       try {
         const { error } = await supabase.rpc(
           "mark_conversation_messages_read",
-          {
-            p_conversation_id: selectedId,
-          },
+          { p_conversation_id: conversationId },
         );
 
-        if (error) {
-          console.error("Read receipt error:", error);
-
-          // Refresh server data if update failed
-          if (!cancelled) {
-            await queryClient.invalidateQueries({
-              queryKey: ["conversations", currentUserId],
-            });
-          }
-        }
+        if (error) throw error;
       } catch (error) {
         console.error("Read receipt error:", error);
+        failedReadRequestsRef.current.add(conversationId);
+
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: conversationKey }),
+          queryClient.invalidateQueries({ queryKey: messagesKey }),
+        ]);
+      } finally {
+        readRequestsRef.current.delete(conversationId);
       }
-    };
+    },
+    [currentUserId, queryClient, supabase],
+  );
 
-    void markMessagesAsRead();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedId, currentUserId, dbMessages, supabase, queryClient]);
+  // Mark unread messages as soon as a conversation opens, without waiting for
+  // its message request to complete. Re-run when live messages add unread rows.
+  useEffect(() => {
+    void markConversationRead(selectedId);
+  }, [selectedId, dbMessages, markConversationRead]);
 
   // SELECTED CONVERSATION DATA
 
@@ -180,6 +215,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   function handleSelect(id: string) {
     if (id === selectedId) return;
 
+    failedReadRequestsRef.current.delete(id);
     setSelectedId(id);
   }
 
@@ -193,6 +229,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
 
       await refetchConversations();
 
+      failedReadRequestsRef.current.delete(conversationId);
       setSelectedId(conversationId);
     } catch (error) {
       console.error("Failed to start conversation:", error);
@@ -322,6 +359,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
             currentUserId={currentUserId}
             onAttachment={handleAttachment}
             hasMoreMessages={!!hasNextPage}
+            isLoadingMessages={isMessagesLoading}
             onBack={() => setSelectedId("")}
             onAttachments={handleAttachments}
             onLoadOlder={() => fetchNextPage()}

@@ -59,7 +59,7 @@ export function useSearchUsers(query: string, enabled = true) {
   });
 }
 
-export function useMessages(conversationId: string) {
+export function useMessages(conversationId: string, currentUserId?: string) {
   const supabase = createClient();
   const PAGE_SIZE = 15;
 
@@ -68,26 +68,20 @@ export function useMessages(conversationId: string) {
     initialPageParam: null as string | null,
 
     queryFn: async ({ pageParam }) => {
-      const {
-        data: { user },
-        error: authError,
-      } = await supabase.auth.getUser();
+      let userId = currentUserId;
 
-      if (authError || !user) {
-        throw new Error("You must be logged in.");
+      if (!userId) {
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
+
+        if (authError || !user) {
+          throw new Error("You must be logged in.");
+        }
+
+        userId = user.id;
       }
-
-      // Get messages hidden by this user.
-      const { data: deletions, error: deletionError } = await supabase
-        .from("message_deletions")
-        .select("message_id")
-        .eq("user_id", user.id);
-
-      if (deletionError) throw deletionError;
-
-      const hiddenIds = new Set(
-        (deletions ?? []).map((deletion) => deletion.message_id),
-      );
 
       let request = supabase
         .from("messages")
@@ -110,23 +104,6 @@ export function useMessages(conversationId: string) {
       const senderIds = [
         ...new Set(messages.map((message) => message.sender_id)),
       ];
-
-      // Fetch all sender profiles in one request.
-      const { data: senderProfiles, error: senderError } = senderIds.length
-        ? await supabase
-            .from("profiles")
-            .select("id, full_name, username, avatar_url")
-            .in("id", senderIds)
-        : { data: [], error: null };
-
-      if (senderError) throw senderError;
-
-      // Create sender lookup map.
-      const senderMap = new Map(
-        (senderProfiles ?? []).map((profile) => [profile.id, profile]),
-      );
-
-      // Load the original messages referenced by replies on this page.
       const replyIds = [
         ...new Set(
           messages
@@ -135,11 +112,46 @@ export function useMessages(conversationId: string) {
         ),
       ];
 
-      const { data: repliedMessages, error: replyError } = replyIds.length
-        ? await supabase.from("messages").select("*").in("id", replyIds)
-        : { data: [], error: null };
+      const relevantMessageIds = [
+        ...new Set([...messages.map((message) => message.id), ...replyIds]),
+      ];
 
-      if (replyError) throw replyError;
+      // Fetch only relevant per-user deletions and load independent metadata
+      // in parallel instead of serializing several database round trips.
+      const [deletionsResult, senderProfilesResult, repliedMessagesResult] =
+        await Promise.all([
+          relevantMessageIds.length
+            ? supabase
+                .from("message_deletions")
+                .select("message_id")
+                .eq("user_id", userId)
+                .in("message_id", relevantMessageIds)
+            : Promise.resolve({ data: [], error: null }),
+          senderIds.length
+            ? supabase
+                .from("profiles")
+                .select("id, full_name, username, avatar_url")
+                .in("id", senderIds)
+            : Promise.resolve({ data: [], error: null }),
+          replyIds.length
+            ? supabase.from("messages").select("*").in("id", replyIds)
+            : Promise.resolve({ data: [], error: null }),
+        ]);
+
+      if (deletionsResult.error) throw deletionsResult.error;
+      if (senderProfilesResult.error) throw senderProfilesResult.error;
+      if (repliedMessagesResult.error) throw repliedMessagesResult.error;
+
+      const hiddenIds = new Set(
+        (deletionsResult.data ?? []).map((deletion) => deletion.message_id),
+      );
+      const senderMap = new Map(
+        (senderProfilesResult.data ?? []).map((profile) => [
+          profile.id,
+          profile,
+        ]),
+      );
+      const repliedMessages = repliedMessagesResult.data ?? [];
 
       const replySenderIds = [
         ...new Set((repliedMessages ?? []).map((message) => message.sender_id)),
@@ -213,11 +225,6 @@ export function useMessages(conversationId: string) {
                 ? (replyMessageMap.get(message.reply_to_id) ?? null)
                 : null,
             };
-            // return {
-            //   ...message,
-            //   deleted_for_me: deletedForMe,
-            //   attachment_url: null,
-            // };
           }
 
           const { data: signedData, error: signedError } =
@@ -229,11 +236,6 @@ export function useMessages(conversationId: string) {
             console.error("Signed URL error:", signedError);
           }
 
-          // return {
-          //   ...message,
-          //   deleted_for_me: deletedForMe,
-          //   attachment_url: signedData?.signedUrl ?? null,
-          // };
           return {
             ...message,
             sender_profile: senderMap.get(message.sender_id) ?? null,
@@ -255,8 +257,8 @@ export function useMessages(conversationId: string) {
 
     enabled: !!conversationId,
     staleTime: 60_000,
-    gcTime: 5 * 60 * 1000,
-    refetchOnMount: false,
+    gcTime: 15 * 60 * 1000,
+    refetchOnMount: true,
     refetchOnWindowFocus: false,
   });
 }
@@ -265,7 +267,7 @@ function generateTempId() {
   return `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-export function useSendMessage() {
+export function useSendMessage(currentUserId: string) {
   const supabase = createClient();
   const queryClient = useQueryClient();
 
@@ -311,9 +313,15 @@ export function useSendMessage() {
 
       await queryClient.cancelQueries({ queryKey });
 
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      const cachedMessages = queryClient.getQueryData<{
+        pages: ChatMessage[][];
+        pageParams: unknown[];
+      }>(queryKey);
+      const replyToMessage = variables.replyToId
+        ? (cachedMessages?.pages
+            .flat()
+            .find((message) => message.id === variables.replyToId) ?? null)
+        : null;
 
       const tempId = generateTempId();
 
@@ -328,12 +336,13 @@ export function useSendMessage() {
         attachment_path: null,
         attachment_name: null,
         sticker_url: variables.stickerUrl ?? null,
-        sender_id: user?.id ?? "",
+        sender_id: currentUserId,
         content: variables.content,
         created_at: new Date().toISOString(),
         reply_to_id: variables.replyToId ?? null,
         conversation_id: variables.conversationId,
         message_type: variables.messageType || "text",
+        reply_to_message: replyToMessage,
       };
 
       queryClient.setQueryData(queryKey, (old: any) => {
@@ -355,7 +364,7 @@ export function useSendMessage() {
         };
       });
 
-      return { tempId, queryKey };
+      return { tempId, queryKey, replyToMessage };
     },
 
     onSuccess: (data, variables, context) => {
@@ -364,7 +373,15 @@ export function useSendMessage() {
       queryClient.setQueryData(context.queryKey, (old: any) => {
         if (!old?.pages?.length) {
           return {
-            pages: [[{ ...data, attachment_url: null }]],
+            pages: [
+              [
+                {
+                  ...data,
+                  attachment_url: null,
+                  reply_to_message: context.replyToMessage,
+                },
+              ],
+            ],
             pageParams: [null],
           };
         }
@@ -375,7 +392,13 @@ export function useSendMessage() {
           page.map((message) => {
             if (message.id === context.tempId) {
               replaced = true;
-              return { ...data, attachment_url: null };
+              return {
+                ...message,
+                ...data,
+                attachment_url: message.attachment_url ?? null,
+                reply_to_message:
+                  message.reply_to_message ?? context.replyToMessage,
+              };
             }
 
             return message;
@@ -388,7 +411,14 @@ export function useSendMessage() {
         );
 
         if (!replaced && !alreadyExists) {
-          pages[0] = [...pages[0], { ...data, attachment_url: null }];
+          pages[0] = [
+            ...pages[0],
+            {
+              ...data,
+              attachment_url: null,
+              reply_to_message: context.replyToMessage,
+            },
+          ];
         }
 
         return { ...old, pages };
@@ -497,27 +527,6 @@ export function useSendAttachment() {
 }
 
 function generateGroupId(): string {
-  // if (typeof crypto.randomUUID === "function") {
-  //   return crypto.randomUUID();
-  // }
-
-  // const bytes = crypto.getRandomValues(new Uint8Array(16));
-
-  // // Set UUID version 4 and variant bits.
-  // bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  // bytes[8] = (bytes[8] & 0x3f) | 0x80;
-
-  // const hex = Array.from(bytes, (byte) =>
-  //   byte.toString(16).padStart(2, "0"),
-  // ).join("");
-
-  // return [
-  //   hex.slice(0, 8),
-  //   hex.slice(8, 12),
-  //   hex.slice(12, 16),
-  //   hex.slice(16, 20),
-  //   hex.slice(20),
-  // ].join("-");
   return crypto.randomUUID();
 }
 
@@ -695,41 +704,6 @@ export function useDeleteGroupConversation() {
     },
   });
 }
-
-// export function useAddGroupMembers() {
-//   const supabase = createClient();
-//   const queryClient = useQueryClient();
-
-//   return useMutation({
-//     mutationFn: async ({
-//       conversationId,
-//       memberIds,
-//     }: {
-//       conversationId: string;
-//       memberIds: string[];
-//     }) => {
-//       const { data, error } = await supabase.rpc("add_group_members", {
-//         p_conversation_id: conversationId,
-//         p_member_ids: memberIds,
-//       });
-
-//       if (error) throw error;
-
-//       return data;
-//     },
-
-//     onSuccess: async (_, variables) => {
-//       await Promise.all([
-//         queryClient.invalidateQueries({
-//           queryKey: ["conversations"],
-//         }),
-//         queryClient.invalidateQueries({
-//           queryKey: ["messages", variables.conversationId],
-//         }),
-//       ]);
-//     },
-//   });
-// }
 
 export function useAddGroupMembers() {
   const supabase = createClient();

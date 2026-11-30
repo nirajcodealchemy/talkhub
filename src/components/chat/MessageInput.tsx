@@ -17,6 +17,7 @@ import {
 } from "@/src/constant/attachmentFile";
 
 export default function MessageInput({
+  currentUserId,
   onSend,
   replyTo,
   onTyping,
@@ -119,7 +120,7 @@ export default function MessageInput({
     data: messagesData,
     isLoading: isMessagesLoading,
     isError: isMessagesError,
-  } = useMessages(conversationId ?? "");
+  } = useMessages(conversationId ?? "", currentUserId);
 
   // Check whether this conversation already has messages
   const hasMessages =

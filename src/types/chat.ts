@@ -133,6 +133,7 @@ export type ChatWindowProps = {
   currentUserId: string;
   onLoadOlder: () => void;
   isLoadingOlder: boolean;
+  isLoadingMessages: boolean;
   hasMoreMessages: boolean;
   replyTo: ChatMessage | null;
   conversation: ChatConversation;
@@ -172,6 +173,7 @@ export type GroupModalProps = {
 };
 
 export type MessageInputProps = {
+  currentUserId: string;
   isBanned?: boolean;
   isEditing: boolean;
   onTyping?: () => void;
@@ -197,6 +199,7 @@ export type MessageInputProps = {
 export type MessageItemProps = {
   isMine: boolean;
   isGroup?: boolean;
+  currentUserId: string;
   message: ChatMessage;
   groupMessages?: ChatMessage[];
   onReply: (message: ChatMessage) => void;
@@ -208,6 +211,7 @@ export type MessageListProps = {
   isGroup?: boolean;
   currentUserId: string;
   messages: ChatMessage[];
+  isLoadingMessages?: boolean;
   isLoadingOlder: boolean;
   onLoadOlder: () => void;
   hasMoreMessages: boolean;

@@ -24,6 +24,7 @@ export default function ChatWindow({
   onAttachments,
   currentUserId,
   isLoadingOlder,
+  isLoadingMessages,
   hasMoreMessages,
 }: ChatWindowProps) {
   const queryClient = useQueryClient();
@@ -250,6 +251,7 @@ export default function ChatWindow({
           onLoadOlder={onLoadOlder}
           currentUserId={currentUserId}
           isLoadingOlder={isLoadingOlder}
+          isLoadingMessages={isLoadingMessages}
           messages={conversation.messages}
           hasMoreMessages={hasMoreMessages}
           onEditMessage={handleEditRequest}
@@ -320,9 +322,6 @@ export default function ChatWindow({
                 !aiError &&
                 activeAiPanel === "summary" &&
                 aiSummary && (
-                  // <p className="whitespace-pre-wrap px-2 py-2 text-sm leading-relaxed">
-                  //   {aiSummary}
-                  // </p>
                   <div className="prose prose-sm max-w-none text-foreground">
                     <ReactMarkdown
                       components={{
@@ -362,6 +361,7 @@ export default function ChatWindow({
           </div>
         )}
         <MessageInput
+          currentUserId={currentUserId}
           onSend={onSend}
           replyTo={replyTo}
           isEditing={isEditing}

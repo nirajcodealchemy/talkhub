@@ -41,6 +41,7 @@ export default function MessageList({
   isGroup,
   onReply,
   messages,
+  isLoadingMessages = false,
   onForward,
   onLoadOlder,
   currentUserId,
@@ -298,7 +299,11 @@ export default function MessageList({
           </div>
         )}
 
-        {messages.length === 0 ? (
+        {messages.length === 0 && isLoadingMessages ? (
+          <div className="flex flex-1 items-center justify-center">
+            <Loader2 className="animate-spin text-chart-4" size={24} />
+          </div>
+        ) : messages.length === 0 ? (
           <div className="flex flex-1 items-center justify-center text-center">
             <span className="rounded-full bg-grey-100 px-4 py-1.5 text-xs text-muted-foreground">
               No messages yet. Send a message to start the conversation!
@@ -332,6 +337,7 @@ export default function MessageList({
                   <MessageItem
                     key={item.key}
                     message={item.message}
+                    currentUserId={currentUserId}
                     groupMessages={item.groupMessages}
                     isMine={item.message.sender_id === currentUserId}
                     isGroup={isGroup}
