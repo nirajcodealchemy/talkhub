@@ -9,7 +9,7 @@ import AuthInput from "@/src/components/AuthInput";
 import { Button } from "@/src/components/ui/button";
 import AuthLayout from "@/src/components/AuthLayout";
 import { loginValidation } from "@/src/utils/validation";
-import { ChangeEvent, FormEvent, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useState } from "react";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -25,7 +25,10 @@ export default function LoginPage() {
   const [error, setError] = useState<
     Partial<Record<keyof LoginFormData, string>>
   >({});
-
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setLoading(false);
+  }, [router]);
   const [submitError, setSubmitError] = useState("");
 
   const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -75,6 +78,7 @@ export default function LoginPage() {
 
       // Keep the login loading state visible until navigation unmounts this page.
       router.replace("/chat");
+      // setLoading(false);
     } catch (err: unknown) {
       console.error(t("loginFailed"), err);
 

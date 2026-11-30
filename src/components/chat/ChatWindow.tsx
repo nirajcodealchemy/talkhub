@@ -51,7 +51,9 @@ export default function ChatWindow({
 
   const aiCache = useRef<Map<string, AICacheData>>(new Map());
 
-  const { data: users = [], isLoading: isUsersLoading } = useUsers();
+  const { data: users = [], isLoading: isUsersLoading } = useUsers(
+    conversation.id,
+  );
   const { mutateAsync: editMessage, isPending: isEditing } = useEditMessage();
 
   useEffect(() => {

@@ -49,7 +49,7 @@ export default function ChatSidebar({
     data: users = [],
     isLoading: areUsersLoading,
     isError: usersFailed,
-  } = useUsers();
+  } = useUsers(currentUserId ?? "");
 
   // Close menu when clicking outside.
   useEffect(() => {
