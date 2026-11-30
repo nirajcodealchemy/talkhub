@@ -1,4 +1,5 @@
 "use client";
+
 import ChatHeader from "./ChatHeader";
 import MessageList from "./MessageList";
 import { createClient } from "@/src/lib";
@@ -10,7 +11,7 @@ import { Loader2, Sparkles, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AICacheData, ChatMessage, ChatWindowProps } from "@/src/types";
-import { useUsers, useEditMessage, useTypingIndicator } from "@/src/hooks";
+import { useEditMessage, useTypingIndicator } from "@/src/hooks";
 
 export default function ChatWindow({
   onSend,
@@ -24,8 +25,8 @@ export default function ChatWindow({
   onAttachments,
   currentUserId,
   isLoadingOlder,
-  isLoadingMessages,
   hasMoreMessages,
+  isLoadingMessages,
 }: ChatWindowProps) {
   const queryClient = useQueryClient();
 
@@ -51,9 +52,6 @@ export default function ChatWindow({
 
   const aiCache = useRef<Map<string, AICacheData>>(new Map());
 
-  const { data: users = [], isLoading: isUsersLoading } = useUsers(
-    conversation.id,
-  );
   const { mutateAsync: editMessage, isPending: isEditing } = useEditMessage();
 
   useEffect(() => {
@@ -396,10 +394,8 @@ export default function ChatWindow({
           {/* Add Members */}
           {isAddMembersOpen ? (
             <AddMembersPanel
-              users={users}
               onAdded={handleMembersAdded}
               currentUserId={currentUserId}
-              isUsersLoading={isUsersLoading}
               conversationId={conversation.id}
               onBack={() => setIsAddMembersOpen(false)}
               existingMemberIds={

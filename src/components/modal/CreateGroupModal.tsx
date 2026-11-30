@@ -1,10 +1,10 @@
 "use client";
 
 import { Button } from "../ui/button";
+import Avatar from "../common/Avatar";
 import { createPortal } from "react-dom";
 import { useTranslations } from "next-intl";
 import { Profile } from "@/src/types/profile";
-import { getAvatarUrl } from "@/src/utils/avatar";
 import { GroupModalProps } from "@/src/types/chat";
 import { X, Users, Search, Check } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -24,7 +24,6 @@ export default function CreateGroupModal({
   const [title, setTitle] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [isSearchFocused, setIsSearchFocused] = useState(false);
   const [selectedUsers, setSelectedUsers] = useState<Array<Profile>>([]);
 
   const titleInputRef = useRef<HTMLInputElement>(null);
@@ -34,7 +33,7 @@ export default function CreateGroupModal({
   const isDebouncingSearch = trimmedSearch !== debouncedQuery;
   const searchUsers = useSearchUsers(
     isSearching ? debouncedQuery : "",
-    isOpen && (isSearching ? debouncedQuery.length >= 2 : !isSearchFocused),
+    isOpen && (!isSearching || debouncedQuery.length >= 2),
   );
 
   useEffect(() => {
@@ -100,7 +99,6 @@ export default function CreateGroupModal({
     setTitle("");
     setSearchQuery("");
     setDebouncedQuery("");
-    setIsSearchFocused(false);
     setSelectedUsers([]);
     onClose();
   };
@@ -157,15 +155,13 @@ export default function CreateGroupModal({
               <input
                 value={searchQuery}
                 onChange={(e) => handleSearch(e.target.value)}
-                onFocus={() => setIsSearchFocused(true)}
-                onBlur={() => setIsSearchFocused(false)}
                 placeholder={t("searchUsersPlaceholder")}
                 className="w-full rounded-lg border border-input bg-background py-2 pl-9 pr-3 text-sm text-foreground outline-none focus:border-chart-4 focus:ring-1 focus:ring-chart-4"
               />
             </div>
 
             {/* User Results */}
-            {(!isSearchFocused || trimmedSearch.length >= 2) && (
+            {(!isSearching || trimmedSearch.length >= 2) && (
               <div
                 className="mt-2 max-h-60 overflow-y-auto overscroll-contain chat-scrollbar rounded-lg border border-border"
                 onScroll={(e) => {
@@ -189,6 +185,12 @@ export default function CreateGroupModal({
                 {isDebouncingSearch || searchUsers.isLoading ? (
                   <p className="p-4 text-center text-xs text-muted-foreground">
                     {t("searching")}
+                  </p>
+                ) : searchUsers.isError ? (
+                  <p role="alert" className="p-4 text-center text-xs text-destructive">
+                    {searchUsers.error instanceof Error
+                      ? searchUsers.error.message
+                      : "Unable to load users. Please try again."}
                   </p>
                 ) : searchResults.length === 0 ? (
                   <p className="p-4 text-center text-xs text-muted-foreground">
@@ -215,12 +217,10 @@ export default function CreateGroupModal({
                           aria-label={`Select ${user.full_name || user.username}`}
                         >
                           <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full bg-muted">
-                            <img
-                              src={getAvatarUrl(
-                                user.full_name || user.username,
-                                user.avatar_url,
-                              )}
-                              alt=""
+                            <Avatar
+                              src={user.avatar_url}
+                              name={user.full_name || user.username}
+                              size={36}
                               className="h-full w-full object-cover"
                             />
                           </div>
@@ -229,6 +229,16 @@ export default function CreateGroupModal({
                             <p className="truncate text-sm font-medium text-foreground">
                               {user.full_name || user.username}
                             </p>
+                            {user.username && user.full_name && (
+                              <p className="truncate text-xs text-muted-foreground">
+                                @{user.username}
+                              </p>
+                            )}
+                            {user.email && (
+                              <p className="truncate text-xs text-muted-foreground">
+                                {user.email}
+                              </p>
+                            )}
                           </div>
 
                           <button
@@ -257,6 +267,32 @@ export default function CreateGroupModal({
               </div>
             )}
           </div>
+
+          {selectedUsers.length > 0 && (
+            <div aria-label={t("selectedMembers")} className="flex flex-wrap gap-2">
+              {selectedUsers.map((user) => (
+                <span key={user.id} className="inline-flex max-w-full items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs text-foreground">
+                  <span className="max-w-48 truncate">{user.full_name || user.username || user.email}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveUser(user.id)}
+                    aria-label={`${t("removeMember", { name: user.full_name || user.username || "user" })}`}
+                    className="rounded-full p-0.5 hover:bg-background"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+
+          {createGroup.isError && (
+            <p role="alert" className="text-sm text-destructive">
+              {createGroup.error instanceof Error
+                ? createGroup.error.message
+                : "Unable to create the group. Please try again."}
+            </p>
+          )}
 
           {/* Footer Buttons */}
           <div className="flex h-10 gap-2">

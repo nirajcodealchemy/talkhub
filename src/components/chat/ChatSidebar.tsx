@@ -9,9 +9,9 @@ import { useLogout, useUsers } from "@/src/hooks";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ConfirmationModal,
-  CreateGroupModal,
   EditProfileModal,
+  CreateGroupModal,
+  ConfirmationModal,
 } from "../modal";
 import {
   X,
@@ -22,6 +22,7 @@ import {
   MoreVertical,
   UserRoundPen,
 } from "lucide-react";
+import Avatar from "../common/Avatar";
 
 export default function ChatSidebar({
   onSelect,
@@ -286,11 +287,18 @@ export default function ChatSidebar({
                     {/* Group Avatar */}
                     <div className="h-11 w-11 shrink-0 overflow-hidden rounded-full">
                       {group.avatar_url || group.avatar ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
+                        // <Image
+                        //   src={group.avatar_url || group.avatar}
+                        //   alt={group.name}
+                        //   width={44}
+                        //   height={44}
+                        //   className="h-full w-full object-cover"
+                        // />
+                        <Avatar
                           src={group.avatar_url || group.avatar}
-                          alt={group.name}
-                          className="h-full w-full object-cover"
+                          name={group.name}
+                          size={44}
+                          className="h-11 w-11 object-cover"
                         />
                       ) : (
                         <div className="flex h-full w-full items-center justify-center rounded-full bg-chart-4/10">

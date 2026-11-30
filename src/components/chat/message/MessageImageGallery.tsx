@@ -1,6 +1,6 @@
-/* eslint-disable @next/next/no-img-element */
 "use client";
 
+import Image from "next/image";
 import { useTranslations } from "next-intl";
 import { formatFileSize } from "@/src/utils";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -307,10 +307,12 @@ export default function MessageImageGallery({
               }
             }}
           >
-            <img
+            <Image
               src={message.attachment_url!}
               alt={message.attachment_name || t("sharedAttachment")}
               loading="lazy"
+              height={320}
+              width={320}
               className={`max-h-80 w-full rounded-lg object-contain transition-all duration-300 ${
                 !isMine && !downloadedImageIds.has(message.id)
                   ? "scale-105 blur-md"
@@ -443,9 +445,11 @@ export default function MessageImageGallery({
                     }`}
                   >
                     {image.attachment_url && (
-                      <img
+                      <Image
                         src={image.attachment_url}
                         alt=""
+                        width={48}
+                        height={48}
                         className={`h-full w-full object-cover transition-all duration-300 ${
                           !isMine && !downloadedImageIds.has(image.id)
                             ? "scale-105 blur-md"

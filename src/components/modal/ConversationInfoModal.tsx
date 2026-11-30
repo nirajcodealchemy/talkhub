@@ -1,5 +1,6 @@
 "use client";
 
+import Avatar from "../common/Avatar";
 import { createPortal } from "react-dom";
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
@@ -79,9 +80,10 @@ export default function ConversationInfoModal({
         {/* Profile information */}
         <div className="px-5 py-7">
           <div className="flex flex-col items-center">
-            <img
-              alt={name}
+            <Avatar
               src={avatar}
+              name={name}
+              size={96}
               className="h-24 w-24 rounded-full object-cover"
             />
 

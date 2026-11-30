@@ -1,6 +1,7 @@
 /* eslint-disable react-hooks/set-state-in-effect */
 "use client";
 
+import Image from "next/image";
 import { useMessages } from "@/src/hooks";
 import { useTranslations } from "next-intl";
 import { MessageInputProps } from "@/src/types";
@@ -422,7 +423,9 @@ export default function MessageInput({
           {/* Quick Message Suggestions */}
           {selectedSticker && !editingMessage && (
             <div className="flex items-center gap-2">
-              <img
+              <Image
+                width={80}
+                height={80}
                 src={selectedSticker}
                 alt="Sticker preview"
                 className="max-h-20 max-w-20 rounded object-contain"

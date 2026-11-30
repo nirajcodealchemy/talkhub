@@ -1,23 +1,23 @@
 "use client";
 
+import ChatLayout from "./ChatLayout";
 import { createClient } from "@/src/lib";
 import { useTranslations } from "next-intl";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatSidebar, ChatWindow, MessageIcon } from "@/src/components";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatConversation, ChatMessage, ChatScreenProps } from "@/src/types";
+import ForwardMessageModal from "@/src/components/modal/ForwardMessageModal";
 import {
   useMessages,
   useSendMessage,
   useConversations,
   useSendAttachment,
+  useForwardMessage,
   useSendImageGroup,
   useRealtimeMessages,
   useCreateDirectConversation,
-  useForwardMessage,
 } from "@/src/hooks";
-import ChatLayout from "./ChatLayout";
-import ForwardMessageModal from "@/src/components/modal/ForwardMessageModal";
 
 export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
@@ -106,9 +106,8 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
 
       const conversationKey = ["conversations", currentUserId] as const;
       const messagesKey = ["messages", conversationId] as const;
-      const cachedConversations = queryClient.getQueryData<ChatConversation[]>(
-        conversationKey,
-      );
+      const cachedConversations =
+        queryClient.getQueryData<ChatConversation[]>(conversationKey);
       const cachedMessages = queryClient.getQueryData<{
         pages: ChatMessage[][];
         pageParams: unknown[];

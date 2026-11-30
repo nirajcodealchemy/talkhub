@@ -1,17 +1,18 @@
 "use client";
 
 import JSZip from "jszip";
+import Image from "next/image";
 import { useState } from "react";
 import { MessageItemProps } from "@/src/types";
 import { useDeleteMessage } from "@/src/hooks";
 import { Ban, Check, CheckCheck } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import {
-  MessageContextMenu,
-  MessageImageGallery,
   MessageAttachment,
+  MessageContextMenu,
   MessageTextContent,
   DeleteMessageModal,
+  MessageImageGallery,
 } from "./message";
 import {
   useMyTopReactions,
@@ -36,17 +37,12 @@ export default function MessageItem({
 
   const { mutateAsync: deleteMessage, isPending: isDeleting } =
     useDeleteMessage();
-  const {
-    mutate: saveReaction,
-    isPending: isSavingReaction,
-  } = useSaveMessageReaction(currentUserId, message.id);
+  const { mutate: saveReaction, isPending: isSavingReaction } =
+    useSaveMessageReaction(currentUserId, message.id);
 
   const { data: quickReactions = ["👍", "❤️", "😂", "😮", "🙏", "🔥"] } =
     useMyTopReactions();
-  const { data: reactionData } = useMessageReactions(
-    message.id,
-    currentUserId,
-  );
+  const { data: reactionData } = useMessageReactions(message.id, currentUserId);
   const reactionCounts = reactionData?.counts ?? {};
   const myReactions = reactionData?.myEmojis ?? [];
 
@@ -280,10 +276,11 @@ export default function MessageItem({
                     <div className="h-12 w-12 shrink-0 overflow-hidden rounded">
                       {repliedMessage?.message_type === "image" &&
                         repliedMessage.attachment_url && (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
+                          <Image
                             src={repliedMessage.attachment_url}
                             alt="Replied image"
+                            height={48}
+                            width={48}
                             className="h-12 w-12 shrink-0 rounded object-cover"
                           />
                         )}
@@ -296,12 +293,13 @@ export default function MessageItem({
                       {repliedMessage?.message_type === "sticker" &&
                         (repliedMessage.sticker_url ||
                           repliedMessage.content) && (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
+                          <Image
                             src={
                               repliedMessage.sticker_url ||
                               repliedMessage.content
                             }
+                            height={48}
+                            width={48}
                             alt="Replied sticker"
                             className="h-12 w-12 shrink-0 rounded object-contain"
                           />
@@ -324,9 +322,11 @@ export default function MessageItem({
               {message.message_type === "sticker" &&
                 (message.sticker_url || message.content) && (
                   <div className="max-w-[220px]">
-                    <img
+                    <Image
                       src={message.sticker_url || message.content}
                       alt="Sticker"
+                      width={220}
+                      height={220}
                       className="block h-auto max-h-[220px] w-auto max-w-full object-contain"
                       loading="lazy"
                     />

@@ -1,7 +1,7 @@
-/* eslint-disable @next/next/no-img-element */
 "use client";
 
 import { Button } from "../ui";
+import Avatar from "../common/Avatar";
 import { HeaderProps } from "@/src/types";
 import { useTranslations } from "next-intl";
 import GroupInfoPanel from "./GroupInfoPanel";
@@ -69,27 +69,12 @@ export default function ChatHeader({
           }}
           className="relative h-10 w-10 shrink-0 cursor-pointer"
         >
-          {conversation.is_group ? (
-            conversation.avatar_url ? (
-              <img
-                src={conversation.avatar_url}
-                alt={conversation.name}
-                className="h-full w-full rounded-full object-cover"
-              />
-            ) : (
-              <img
-                src={conversation.avatar_url || conversation.avatar}
-                alt={conversation.name}
-                className="h-full w-full rounded-full object-cover"
-              />
-            )
-          ) : (
-            <img
-              alt={conversation.name}
-              src={conversation.avatar}
-              className="h-full w-full rounded-full object-cover"
-            />
-          )}
+          <Avatar
+            src={conversation.avatar_url || conversation.avatar}
+            name={conversation.name}
+            size={40}
+            className="h-10 w-10"
+          />
         </div>
 
         <div className="min-w-0">

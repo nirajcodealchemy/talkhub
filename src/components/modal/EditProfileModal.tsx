@@ -8,6 +8,8 @@ import { QUERY_KEYS, createClient } from "@/src/lib";
 import { userRegex, getAvatarUrl } from "@/src/utils";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
+import Image from "next/image";
+import Avatar from "../common/Avatar";
 
 export default function EditProfileModal({
   userId,
@@ -210,10 +212,11 @@ export default function EditProfileModal({
                 className="relative cursor-pointer"
                 onClick={() => fileRef.current?.click()}
               >
-                <img
-                  src={getAvatarUrl(name, displayedAvatar)}
-                  alt={t("profileAlt")}
-                  className="h-24 w-24 rounded-full border-4 border-gray-100 object-cover"
+                <Avatar
+                  src={displayedAvatar}
+                  name={name}
+                  size={96}
+                  className="h-24 w-24 border-4 border-gray-100"
                 />
 
                 <Button

@@ -1,5 +1,3 @@
-import { ChatUser } from "./chat";
-
 export type { ConfirmationModalData } from "../schemas/auth";
 
 // Legacy type for backward compatibility
@@ -15,12 +13,10 @@ export type ConfirmationType = {
 };
 
 export type AddMembersPanelProps = {
-  users: ChatUser[];
   onBack: () => void;
   onAdded: () => void;
   currentUserId: string;
   conversationId: string;
-  isUsersLoading: boolean;
   existingMemberIds: string[];
 };
 

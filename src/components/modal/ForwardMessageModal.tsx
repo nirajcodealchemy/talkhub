@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, Search, Send, Users, X } from "lucide-react";
 import type { ChatConversation, ChatMessage } from "@/src/types";
+import Image from "next/image";
 
 type ForwardMessageModalProps = {
   message: ChatMessage | null;
@@ -151,10 +152,12 @@ export default function ForwardMessageModal({
                       className="flex cursor-pointer items-center gap-3 border-b border-border p-3 last:border-0 hover:bg-accent"
                     >
                       {conversation.avatar_url ? (
-                        <img
+                        <Image
                           src={conversation.avatar_url ?? ""}
                           alt=""
                           className="flex h-9 w-9 rounded-full"
+                          width={36}
+                          height={36}
                         />
                       ) : (
                         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-chart-4/10 text-sm font-semibold text-chart-4">

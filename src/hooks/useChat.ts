@@ -7,7 +7,7 @@ import {
   useQueryClient,
   useInfiniteQuery,
 } from "@tanstack/react-query";
-import { ChatMessage } from "../types";
+import { ChatMessage, ChatUser } from "../types";
 
 export function useCreateDirectConversation() {
   const supabase = createClient();
@@ -48,7 +48,7 @@ export function useSearchUsers(query: string, enabled = true) {
 
       if (error) throw error;
 
-      return data ?? [];
+      return (data ?? []) as ChatUser[];
     },
 
     getNextPageParam: (lastPage, allPages) => {

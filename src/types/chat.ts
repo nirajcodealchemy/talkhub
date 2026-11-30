@@ -250,6 +250,7 @@ export type ChatUser = {
   username: string | null;
   full_name: string | null;
   avatar_url: string | null;
+  email?: string | null;
 };
 
 export type AttachmentPreviewListProps = {
@@ -290,4 +291,11 @@ export type ChatScreenProps = {
 export type AICacheData = {
   suggestions: string[];
   summary: string;
+};
+
+export type AvatarProps = {
+  size: number;
+  className?: string;
+  src?: string | null;
+  name?: string | null;
 };

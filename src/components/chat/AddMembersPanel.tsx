@@ -1,15 +1,13 @@
-/* eslint-disable @next/next/no-img-element */
 "use client";
 
+import Avatar from "../common/Avatar";
 import { useMemo, useState } from "react";
-import { getAvatarUrl } from "@/src/utils";
 import { useTranslations } from "next-intl";
-import { useAddGroupMembers } from "@/src/hooks";
+import { useAddGroupMembers, useSearchUsers } from "@/src/hooks";
 import { AddMembersPanelProps } from "@/src/types";
 import { ArrowLeft, Search, Users } from "lucide-react";
 
 export default function AddMembersPanel({
-  users,
   onBack,
   onAdded,
   currentUserId,
@@ -22,12 +20,16 @@ export default function AddMembersPanel({
   const t = useTranslations("screen.AddMember");
 
   const addMembers = useAddGroupMembers();
+  const userSearch = useSearchUsers(
+    search.trim().length >= 2 ? search.trim() : "",
+  );
+  const fetchedUsers = userSearch.data?.pages.flat() ?? [];
 
   const availableUsers = useMemo(() => {
     const existingIds = new Set([...existingMemberIds, currentUserId]);
 
-    return users.filter((user) => !existingIds.has(user.id));
-  }, [users, existingMemberIds, currentUserId]);
+    return fetchedUsers.filter((user) => !existingIds.has(user.id));
+  }, [fetchedUsers, existingMemberIds, currentUserId]);
 
   const filteredUsers = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -39,7 +41,8 @@ export default function AddMembersPanel({
 
       return (
         name.toLowerCase().includes(query) ||
-        (user.username ?? "").toLowerCase().includes(query)
+        (user.username ?? "").toLowerCase().includes(query) ||
+        (user.email ?? "").toLowerCase().includes(query)
       );
     });
   }, [availableUsers, search]);
@@ -71,7 +74,7 @@ export default function AddMembersPanel({
   return (
     <aside className="flex h-full w-full min-w-0 flex-col overflow-hidden border-l border-border bg-background">
       {/* Header */}
-      <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">
+      <div className="flex h-16 shrink-0 items-center gap-3 border-b border-border px-4">
         <button
           type="button"
           onClick={onBack}
@@ -112,7 +115,20 @@ export default function AddMembersPanel({
 
       {/* Users */}
       <div className="min-h-0 flex-1 overflow-y-auto chat-scrollbar px-3">
-        {filteredUsers.length > 0 ? (
+        {userSearch.isLoading ? (
+          <p className="py-10 text-center text-sm text-muted-foreground">
+            Loading users…
+          </p>
+        ) : userSearch.isError ? (
+          <p
+            role="alert"
+            className="py-10 text-center text-sm text-destructive"
+          >
+            {userSearch.error instanceof Error
+              ? userSearch.error.message
+              : "Unable to load users."}
+          </p>
+        ) : filteredUsers.length > 0 ? (
           <div className="space-y-1">
             {filteredUsers.map((user) => {
               const name = user.full_name || user.username || "Unknown user";
@@ -131,13 +147,11 @@ export default function AddMembersPanel({
                     className="size-4 shrink-0 cursor-pointer accent-chart-4"
                   />
 
-                  <img
-                    src={
-                      user.avatar_url ||
-                      getAvatarUrl(user.username, user.avatar_url)
-                    }
-                    alt={name}
-                    className="size-9 shrink-0 rounded-full object-cover"
+                  <Avatar
+                    src={user.avatar_url}
+                    name={name}
+                    size={36}
+                    className="size-9 shrink-0"
                   />
 
                   <div className="min-w-0 flex-1">
@@ -148,6 +162,11 @@ export default function AddMembersPanel({
                     {user.username && (
                       <p className="truncate text-xs text-muted-foreground">
                         @{user.username}
+                      </p>
+                    )}
+                    {user.email && (
+                      <p className="truncate text-xs text-muted-foreground">
+                        {user.email}
                       </p>
                     )}
                   </div>
@@ -168,10 +187,27 @@ export default function AddMembersPanel({
             </p>
           </div>
         )}
+        {userSearch.hasNextPage && (
+          <button
+            type="button"
+            onClick={() => void userSearch.fetchNextPage()}
+            disabled={userSearch.isFetchingNextPage}
+            className="w-full py-3 text-center text-xs text-chart-4 disabled:opacity-60"
+          >
+            {userSearch.isFetchingNextPage ? "Loading…" : "Load more users"}
+          </button>
+        )}
       </div>
 
       {/* Footer */}
       <div className="shrink-0 border-t border-border p-3">
+        {addMembers.isError && (
+          <p role="alert" className="mb-2 text-sm text-destructive">
+            {addMembers.error instanceof Error
+              ? addMembers.error.message
+              : "Unable to add members."}
+          </p>
+        )}
         <button
           type="button"
           onClick={handleAddMembers}

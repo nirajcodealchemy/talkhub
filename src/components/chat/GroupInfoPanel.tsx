@@ -1,8 +1,7 @@
-/* eslint-disable @next/next/no-img-element */
 "use client";
 
+import Avatar from "../common/Avatar";
 import { createClient } from "@/src/lib";
-import { getAvatarUrl } from "@/src/utils";
 import { useTranslations } from "next-intl";
 import { useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -284,17 +283,11 @@ export default function GroupInfoPanel({
       <div className="flex shrink-0 flex-col items-center border-b border-border px-4 py-6">
         {/* Avatar */}
         <div className="relative size-24">
-          <img
-            src={
-              avatarPreview ||
-              savedAvatarUrl ||
-              getAvatarUrl(conversation.name, null)
-            }
-            alt={conversation.name}
-            className="size-20 rounded-full object-cover"
-            onError={(event) => {
-              console.error("Avatar failed to load:", event.currentTarget.src);
-            }}
+          <Avatar
+            src={avatarPreview || savedAvatarUrl}
+            name={conversation.name}
+            size={96}
+            className="size-20"
           />
 
           {/* Camera Button */}
@@ -447,9 +440,10 @@ export default function GroupInfoPanel({
                     key={member.id}
                     className="flex items-center gap-3 rounded-lg px-2 py-2.5 hover:bg-accent"
                   >
-                    <img
-                      src={getAvatarUrl(name, member.avatar_url)}
-                      alt={name}
+                    <Avatar
+                      src={member.avatar_url}
+                      name={name}
+                      size={36}
                       className="size-9 shrink-0 rounded-full object-cover"
                     />
 
@@ -508,6 +502,7 @@ export default function GroupInfoPanel({
                                       conversationId: conversation.id,
                                       memberId: member.id,
                                     });
+                                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
                                   } catch (error: any) {
                                     console.error("Failed to promote member:", {
                                       message: error?.message,
@@ -576,10 +571,11 @@ export default function GroupInfoPanel({
                   key={member.id}
                   className="flex items-center gap-3 rounded-lg px-2 py-2.5 hover:bg-accent"
                 >
-                  <img
-                    src={getAvatarUrl(name, member.avatar_url)}
-                    alt={name}
-                    className="size-9 shrink-0 rounded-full object-cover"
+                  <Avatar
+                    src={member.avatar_url}
+                    name={name}
+                    size={36}
+                    className="size-9"
                   />
 
                   <div className="min-w-0 flex-1">

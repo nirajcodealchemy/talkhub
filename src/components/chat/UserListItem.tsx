@@ -1,10 +1,8 @@
-/* eslint-disable @next/next/no-img-element */
 "use client";
 
 import { useTranslations } from "next-intl";
 import { UserListItemProps } from "@/src/types";
 import { formatMessageTime } from "@/src/utils";
-import { getAvatarUrl } from "@/src/utils/avatar";
 import {
   Check,
   Loader2,
@@ -12,6 +10,7 @@ import {
   CheckCheck,
   Image as ImageIcon,
 } from "lucide-react";
+import Avatar from "../common/Avatar";
 
 export default function UserListItem({
   user,
@@ -32,8 +31,6 @@ export default function UserListItem({
   const t = useTranslations("screen.UserListItem");
 
   const name = user.full_name || user.username || t("defaultUser");
-
-  const avatar = getAvatarUrl(name, user.avatar_url);
 
   const isOwnMessage = !!currentUserId && lastMessageSenderId === currentUserId;
 
@@ -102,10 +99,11 @@ export default function UserListItem({
       className="flex h-17 w-full cursor-pointer items-center gap-3 bg-background px-4 text-left transition-colors hover:bg-muted disabled:cursor-default disabled:hover:bg-background"
     >
       <div className="relative h-12 w-12 shrink-0">
-        <img
-          src={avatar}
-          alt={name}
-          className="h-full w-full rounded-full object-cover"
+        <Avatar
+          src={user.avatar_url}
+          name={name}
+          size={48}
+          className="h-12 w-12"
         />
       </div>
 
