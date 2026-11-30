@@ -224,7 +224,7 @@ export default function MessageInput({
 
       if (selectedSticker) {
         // Send sticker and caption as one message.
-        await onSend(value, replyTo?.id, "sticker", selectedSticker);
+        await onSend(value, replyTo?.id, selectedSticker, "sticker");
       } else {
         // Keep existing image and file behavior when no sticker is selected.
         if (imageFiles.length > 0) {

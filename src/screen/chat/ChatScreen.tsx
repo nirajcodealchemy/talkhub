@@ -239,8 +239,8 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   async function handleSendFromInput(
     content: string,
     replyToId?: string | null,
-    messageType: "text" | "sticker" = "text",
     stickerUrl?: string | null,
+    messageType: "text" | "sticker" = "text",
   ) {
     if (
       !selectedId ||
