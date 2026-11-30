@@ -1,13 +1,13 @@
 "use client";
 
 import { createClient } from "@/src/lib";
+import { ChatMessage, ChatUser } from "../types";
 import {
   useQuery,
   useMutation,
   useQueryClient,
   useInfiniteQuery,
 } from "@tanstack/react-query";
-import { ChatMessage, ChatUser } from "../types";
 
 export function useCreateDirectConversation() {
   const supabase = createClient();
@@ -345,6 +345,7 @@ export function useSendMessage(currentUserId: string) {
         reply_to_message: replyToMessage,
       };
 
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       queryClient.setQueryData(queryKey, (old: any) => {
         // Initialize the infinite-query cache if it doesn't exist.
         if (!old?.pages?.length) {
@@ -357,6 +358,7 @@ export function useSendMessage(currentUserId: string) {
         return {
           ...old,
           pages: [
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             ...old.pages.map((page: any[], index: number) =>
               index === 0 ? [...page, optimisticMessage] : page,
             ),
@@ -370,6 +372,7 @@ export function useSendMessage(currentUserId: string) {
     onSuccess: (data, variables, context) => {
       if (!context) return;
 
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       queryClient.setQueryData(context.queryKey, (old: any) => {
         if (!old?.pages?.length) {
           return {
@@ -387,7 +390,7 @@ export function useSendMessage(currentUserId: string) {
         }
 
         let replaced = false;
-
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const pages = old.pages.map((page: any[]) =>
           page.map((message) => {
             if (message.id === context.tempId) {
@@ -406,6 +409,7 @@ export function useSendMessage(currentUserId: string) {
         );
 
         // Avoid duplicates if Realtime already inserted the server message.
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const alreadyExists = pages.some((page: any[]) =>
           page.some((message) => message.id === data.id),
         );
@@ -429,12 +433,13 @@ export function useSendMessage(currentUserId: string) {
       console.error("Message sending failed:", error);
 
       if (!context) return;
-
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       queryClient.setQueryData(context.queryKey, (old: any) => {
         if (!old?.pages?.length) return old;
 
         return {
           ...old,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           pages: old.pages.map((page: any[]) =>
             page.filter((message) => message.id !== context.tempId),
           ),

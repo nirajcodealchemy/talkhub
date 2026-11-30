@@ -7,14 +7,6 @@ export type MessageType =
   | "sticker"
   | undefined;
 
-type GroupEventType =
-  | "member_left"
-  | "member_added"
-  | "member_banned"
-  | "member_removed"
-  | "member_unbanned"
-  | "group_name_changed";
-
 export type ChatMessage = {
   id: string;
   content: string;
@@ -144,8 +136,8 @@ export type ChatWindowProps = {
   onSend: (
     message: string,
     replyToId?: string | null,
-    messageType?: "text" | "sticker",
     stickerUrl?: string | null,
+    messageType?: "text" | "sticker",
   ) => void | Promise<void>;
 };
 
@@ -173,9 +165,9 @@ export type GroupModalProps = {
 };
 
 export type MessageInputProps = {
-  currentUserId: string;
   isBanned?: boolean;
   isEditing: boolean;
+  currentUserId: string;
   onTyping?: () => void;
   onCancelEdit: () => void;
   onStopTyping?: () => void;
@@ -190,17 +182,17 @@ export type MessageInputProps = {
   onAttachments?: (files: File[], caption?: string) => void;
   onSend: (
     content: string,
+    stickerUrl?: string,
     replyToId?: string | null,
     messageType?: "text" | "sticker",
-    stickerUrl?: string,
   ) => void | Promise<void>;
 };
 
 export type MessageItemProps = {
   isMine: boolean;
   isGroup?: boolean;
-  currentUserId: string;
   message: ChatMessage;
+  currentUserId: string;
   groupMessages?: ChatMessage[];
   onReply: (message: ChatMessage) => void;
   onForward: (message: ChatMessage) => void;
@@ -211,10 +203,10 @@ export type MessageListProps = {
   isGroup?: boolean;
   currentUserId: string;
   messages: ChatMessage[];
-  isLoadingMessages?: boolean;
   isLoadingOlder: boolean;
   onLoadOlder: () => void;
   hasMoreMessages: boolean;
+  isLoadingMessages?: boolean;
   isOtherUserTyping?: boolean;
   onReply: (message: ChatMessage) => void;
   onForward: (message: ChatMessage) => void;
@@ -247,10 +239,10 @@ export type UserListItemProps = {
 
 export type ChatUser = {
   id: string;
+  email?: string | null;
   username: string | null;
   full_name: string | null;
   avatar_url: string | null;
-  email?: string | null;
 };
 
 export type AttachmentPreviewListProps = {
@@ -289,8 +281,8 @@ export type ChatScreenProps = {
 };
 
 export type AICacheData = {
-  suggestions: string[];
   summary: string;
+  suggestions: string[];
 };
 
 export type AvatarProps = {

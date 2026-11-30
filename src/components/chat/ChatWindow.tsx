@@ -10,8 +10,8 @@ import AddMembersPanel from "./AddMembersPanel";
 import { Loader2, Sparkles, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AICacheData, ChatMessage, ChatWindowProps } from "@/src/types";
 import { useEditMessage, useTypingIndicator } from "@/src/hooks";
+import { AICacheData, ChatMessage, ChatWindowProps } from "@/src/types";
 
 export default function ChatWindow({
   onSend,

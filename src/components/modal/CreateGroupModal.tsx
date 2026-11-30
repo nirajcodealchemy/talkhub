@@ -187,7 +187,10 @@ export default function CreateGroupModal({
                     {t("searching")}
                   </p>
                 ) : searchUsers.isError ? (
-                  <p role="alert" className="p-4 text-center text-xs text-destructive">
+                  <p
+                    role="alert"
+                    className="p-4 text-center text-xs text-destructive"
+                  >
                     {searchUsers.error instanceof Error
                       ? searchUsers.error.message
                       : "Unable to load users. Please try again."}
@@ -269,10 +272,18 @@ export default function CreateGroupModal({
           </div>
 
           {selectedUsers.length > 0 && (
-            <div aria-label={t("selectedMembers")} className="flex flex-wrap gap-2">
+            <div
+              aria-label={t("selectedMembers")}
+              className="flex flex-wrap gap-2"
+            >
               {selectedUsers.map((user) => (
-                <span key={user.id} className="inline-flex max-w-full items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs text-foreground">
-                  <span className="max-w-48 truncate">{user.full_name || user.username || user.email}</span>
+                <span
+                  key={user.id}
+                  className="inline-flex max-w-full items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs text-foreground"
+                >
+                  <span className="max-w-48 truncate">
+                    {user.full_name || user.username || user.email}
+                  </span>
                   <button
                     type="button"
                     onClick={() => handleRemoveUser(user.id)}

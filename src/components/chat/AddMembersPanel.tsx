@@ -3,9 +3,9 @@
 import Avatar from "../common/Avatar";
 import { useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
-import { useAddGroupMembers, useSearchUsers } from "@/src/hooks";
 import { AddMembersPanelProps } from "@/src/types";
 import { ArrowLeft, Search, Users } from "lucide-react";
+import { useAddGroupMembers, useSearchUsers } from "@/src/hooks";
 
 export default function AddMembersPanel({
   onBack,
