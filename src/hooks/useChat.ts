@@ -277,7 +277,7 @@ export function useSendMessage(currentUserId: string) {
     mutationFn: async (message: {
       conversationId: string;
       content: string;
-      messageType?: "text" | "image" | "file" | "sticker";
+      messageType?: "text" | "image" | "file" | "sticker" | "gif";
       replyToId?: string | null;
       stickerUrl?: string | null;
     }) => {

@@ -231,6 +231,7 @@
 
 /* Thin Chat Scrollbar */
 .chat-scrollbar {
+  overflow-y: overlay;
   scrollbar-width: thin; /* Firefox */
   scrollbar-color: var(--scroll) transparent;
 }

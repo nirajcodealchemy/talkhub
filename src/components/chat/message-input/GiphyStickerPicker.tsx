@@ -42,7 +42,7 @@ export default function GiphyStickerPicker({ onSelect }: GiphyProps) {
       gif.images?.fixed_width?.url ??
       gif.images?.downsized?.url;
 
-    if (url) onSelect(url);
+    if (url) onSelect(url, type === "gifs" ? "gif" : "sticker");
   };
 
   return (

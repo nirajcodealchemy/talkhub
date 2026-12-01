@@ -52,6 +52,9 @@ export default function MessageItem({
     hour12: true,
   });
   const repliedMessage = message.reply_to_message;
+  const stickerMediaUrl =
+    message.sticker_url ||
+    (/^https?:\/\//i.test(message.content) ? message.content : null);
   const t = useTranslations("screen.chat.MessageItem");
   const isRead = !!message.read_at || message.status === "read";
 
@@ -319,23 +322,32 @@ export default function MessageItem({
                   groupMessages={groupMessages}
                 />
               )}
-              {message.message_type === "sticker" &&
-                (message.sticker_url || message.content) && (
-                  <div className="max-w-[220px]">
+              {(message.message_type === "sticker" ||
+                message.message_type === "gif") && (
+                <div className="max-w-[220px]">
+                  {stickerMediaUrl ? (
                     <Image
-                      src={message.sticker_url || message.content}
-                      alt="Sticker"
+                      src={stickerMediaUrl}
+                      alt={
+                        message.message_type === "gif" ? "GIF" : "Sticker"
+                      }
                       width={220}
                       height={220}
+                      unoptimized
                       className="block h-auto max-h-[220px] w-auto max-w-full object-contain"
                       loading="lazy"
                     />
-                  </div>
-                )}
-              {message.message_type === "sticker" &&
+                  ) : (
+                    <span className="text-sm text-muted-foreground">
+                      {message.message_type === "gif" ? "GIF" : "Sticker"}
+                    </span>
+                  )}
+                </div>
+              )}
+              {(message.message_type === "sticker" ||
+                message.message_type === "gif") &&
                 message.content &&
-                message.content !==
-                  (message.sticker_url || message.content) && (
+                message.content !== stickerMediaUrl && (
                   <MessageTextContent message={message} isMine={isMine} />
                 )}
 

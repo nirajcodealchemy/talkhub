@@ -22,7 +22,7 @@ export function useConversations(userId: string) {
     queryFn: async () => {
       // 1. Fetch conversation summaries from PostgreSQL.
       const { data: summariesData, error: summaryError } = await supabase.rpc(
-        "get_user_conversations",
+        "get_user_conversations07",
       );
 
       if (summaryError) throw summaryError;
@@ -33,6 +33,23 @@ export function useConversations(userId: string) {
 
       const conversationIds = summaries.map(
         (conversation) => conversation.conversation_id,
+      );
+
+      // The conversation summary RPC does not guarantee avatar_url in its
+      // result shape. Read group avatars from their source table instead.
+      const { data: conversationRows, error: conversationsError } =
+        await supabase
+          .from("conversations")
+          .select("id, avatar_url")
+          .in("id", conversationIds);
+
+      if (conversationsError) throw conversationsError;
+
+      const avatarUrlsByConversation = new Map(
+        (conversationRows ?? []).map((conversation) => [
+          conversation.id,
+          conversation.avatar_url,
+        ]),
       );
 
       // 2. Fetch members of these conversations.
@@ -91,9 +108,13 @@ export function useConversations(userId: string) {
           ? conv.title || "Group"
           : profile?.full_name || profile?.username || "User";
 
-        // Generate a consistent avatar for groups and individual users.
+        const groupAvatarUrl = conv.is_group
+          ? avatarUrlsByConversation.get(conv.conversation_id) ?? null
+          : null;
+
+        // Groups use only their own avatar; private chats use the other user's profile.
         const avatar = conv.is_group
-          ? conv.avatar_url || getAvatarUrl(name, null)
+          ? groupAvatarUrl || ""
           : getAvatarUrl(name, profile?.avatar_url);
 
         // Deleted message states.
@@ -124,6 +145,7 @@ export function useConversations(userId: string) {
 
         return {
           id: conv.conversation_id,
+          last_message_id: conv.last_message_id,
           name,
           avatar,
 
@@ -133,9 +155,12 @@ export function useConversations(userId: string) {
           other_user_id: otherMember?.user_id || null,
           other_user_username: profile?.username || null,
           other_user_avatar: profile?.avatar_url || null,
-          avatar_url: conv.avatar_url ?? null,
+          avatar_url: groupAvatarUrl,
           // Keep message content separate from deletion state.
           last_message: isDeleted ? "" : conv.last_message_content || "",
+          last_message_media_url: isDeleted
+            ? null
+            : conv.last_message_media_url,
 
           is_deleted: isDeleted,
           is_deleted_for_everyone: isDeletedForEveryone,

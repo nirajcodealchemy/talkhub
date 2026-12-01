@@ -9,6 +9,10 @@ import {
   FileText,
   CheckCheck,
   Image as ImageIcon,
+  Mic,
+  Video,
+  Film,
+  Tag,
 } from "lucide-react";
 import Avatar from "../common/Avatar";
 
@@ -54,7 +58,7 @@ export default function UserListItem({
   };
 
   const renderLastMessage = () => {
-    // Deleted message
+    // Deleted messages
     if (isDeletedForEveryone) {
       return t("deletedMessagePlaceholder");
     }
@@ -79,6 +83,40 @@ export default function UserListItem({
         <span className="flex items-center gap-1">
           <FileText size={13} className="shrink-0" />
           <span>{t("document")}</span>
+        </span>
+      );
+    }
+
+    if (lastMessageType === "video") {
+      return (
+        <span className="flex items-center gap-1">
+          <Video size={13} className="shrink-0" />
+          <span>Video</span>
+        </span>
+      );
+    }
+
+    if (lastMessageType === "audio") {
+      return (
+        <span className="flex items-center gap-1">
+          <Mic size={13} className="shrink-0" />
+          <span>Voice message</span>
+        </span>
+      );
+    }
+
+    // Keep sticker and GIF previews compact and media-free.
+    if (lastMessageType === "sticker" || lastMessageType === "gif") {
+      const mediaLabel = lastMessageType === "gif" ? "GIF" : "Sticker";
+
+      return (
+        <span className="inline-flex max-w-full items-center gap-1">
+          {lastMessageType === "gif" ? (
+            <Film size={13} className="shrink-0" />
+          ) : (
+            <Tag size={13} className="shrink-0" />
+          )}
+          <span className="truncate">{mediaLabel}</span>
         </span>
       );
     }

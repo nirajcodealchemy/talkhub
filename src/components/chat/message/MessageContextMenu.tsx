@@ -15,6 +15,7 @@ import {
   Forward,
   Download,
   MoreVertical,
+  FaceSlightlySmiling,
 } from "lucide-react";
 
 type Props = {
@@ -265,7 +266,7 @@ export default function MessageContextMenu({
           }}
           className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm transition hover:bg-accent hover:text-foreground"
         >
-          😀
+          <FaceSlightlySmiling size={20} />
         </button>
 
         {isReactionOpen && (

@@ -42,6 +42,9 @@ export default function MessageInput({
   const [isStickerPickerOpen, setIsStickerPickerOpen] = useState(false);
   const [suggestionsDismissed, setSuggestionsDismissed] = useState(false);
   const [selectedSticker, setSelectedSticker] = useState<string | null>(null);
+  const [selectedStickerType, setSelectedStickerType] = useState<
+    "sticker" | "gif"
+  >("sticker");
 
   const dragCounter = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -74,6 +77,7 @@ export default function MessageInput({
     setMessage("");
     setSelectedFiles([]);
     setSelectedSticker(null);
+    setSelectedStickerType("sticker");
     setAttachmentOpen(false);
     setIsStickerPickerOpen(false);
 
@@ -224,7 +228,7 @@ export default function MessageInput({
 
       if (selectedSticker) {
         // Send sticker and caption as one message.
-        await onSend(value, replyTo?.id, selectedSticker, "sticker");
+        await onSend(value, replyTo?.id, selectedSticker, selectedStickerType);
       } else {
         // Keep existing image and file behavior when no sticker is selected.
         if (imageFiles.length > 0) {
@@ -243,6 +247,7 @@ export default function MessageInput({
       setMessage("");
       setSelectedFiles([]);
       setSelectedSticker(null);
+      setSelectedStickerType("sticker");
 
       if (textareaRef.current) {
         textareaRef.current.style.height = "auto";
@@ -254,9 +259,13 @@ export default function MessageInput({
     }
   };
 
-  const handleStickerSelect = (stickerUrl: string) => {
+  const handleStickerSelect = (
+    stickerUrl: string,
+    type: "sticker" | "gif",
+  ) => {
     if (!stickerUrl) return;
     setSelectedSticker(stickerUrl);
+    setSelectedStickerType(type);
     textareaRef.current?.focus();
   };
 
@@ -565,8 +574,8 @@ export default function MessageInput({
               {isStickerPickerOpen && (
                 <div className="absolute bottom-full left-0 z-50 mb-2 w-[min(340px,calc(100vw-24px))] overflow-hidden rounded-xl border bg-background shadow-xl">
                   <GiphyStickerPicker
-                    onSelect={(stickerUrl) => {
-                      handleStickerSelect(stickerUrl);
+                    onSelect={(stickerUrl, type) => {
+                      handleStickerSelect(stickerUrl, type);
                       setIsStickerPickerOpen(false);
                     }}
                   />

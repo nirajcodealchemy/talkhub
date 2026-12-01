@@ -23,7 +23,7 @@ export type AddMembersPanelProps = {
 export type GiphyContentType = "stickers" | "gifs";
 
 export type GiphyProps = {
-  onSelect: (url: string) => void;
+  onSelect: (url: string, type: "sticker" | "gif") => void;
 };
 
 export type DeleteMessageModalProps = {

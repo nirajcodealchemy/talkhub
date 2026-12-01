@@ -8,7 +8,7 @@ import GroupInfoPanel from "./GroupInfoPanel";
 import AIChatTools from "./aiChat/AIChatTools";
 import { ConversationInfoModal } from "../modal";
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, MoreVertical, X } from "lucide-react";
+import { ArrowLeft, MoreVertical, Users, X } from "lucide-react";
 import { InfoIcon, PhoneIcon, SparklesIcon, VideoIcon } from "../icons";
 
 export default function ChatHeader({
@@ -70,9 +70,18 @@ export default function ChatHeader({
           className="relative h-10 w-10 shrink-0 cursor-pointer"
         >
           <Avatar
-            src={conversation.avatar_url || conversation.avatar}
+            src={
+              conversation.is_group
+                ? conversation.avatar_url
+                : conversation.avatar_url || conversation.avatar
+            }
             name={conversation.name}
             size={40}
+            fallback={
+              conversation.is_group ? (
+                <Users className="size-5 text-chart-4" />
+              ) : undefined
+            }
             className="h-10 w-10"
           />
         </div>

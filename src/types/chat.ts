@@ -1,4 +1,7 @@
+import type { ReactNode } from "react";
+
 export type MessageType =
+  | "gif"
   | "text"
   | "file"
   | "image"
@@ -58,9 +61,11 @@ export type ChatConversation = {
   group_members?: GroupMember[];
   other_user_id?: string | null;
   last_message_timestamp?: string;
-  last_message_type?: MessageType;
+  last_message_type?: MessageType | "deleted" | "system";
+  last_message_media_url?: string | null;
   is_deleted_for_everyone: boolean;
   last_message_delivered?: boolean;
+  last_message_id?: string | null;
 };
 
 type Info = {
@@ -137,7 +142,7 @@ export type ChatWindowProps = {
     message: string,
     replyToId?: string | null,
     stickerUrl?: string | null,
-    messageType?: "text" | "sticker",
+    messageType?: "text" | "sticker" | "gif",
   ) => void | Promise<void>;
 };
 
@@ -182,9 +187,9 @@ export type MessageInputProps = {
   onAttachments?: (files: File[], caption?: string) => void;
   onSend: (
     content: string,
-    stickerUrl?: string,
     replyToId?: string | null,
-    messageType?: "text" | "sticker",
+    stickerUrl?: string | null,
+    messageType?: "text" | "sticker" | "gif",
   ) => void | Promise<void>;
 };
 
@@ -227,14 +232,7 @@ export type UserListItemProps = {
   lastMessageSenderId?: string | null;
   lastMessageDeliveredAt?: string | null;
   isDeletedForEveryone: boolean | undefined;
-  lastMessageType?:
-    | "text"
-    | "image"
-    | "file"
-    | "video"
-    | "audio"
-    | "sticker"
-    | null;
+  lastMessageType?: MessageType | "deleted" | "system" | null;
 };
 
 export type ChatUser = {
@@ -274,6 +272,8 @@ export type ConversationSummary = {
   last_message_delivered_at: string | null;
   last_message_deleted_for_me: boolean | null;
   last_message_deleted_for_everyone: boolean | null;
+  last_message_media_url: string | null;
+  last_message_id: string | null;
 };
 
 export type ChatScreenProps = {
@@ -290,4 +290,5 @@ export type AvatarProps = {
   className?: string;
   src?: string | null;
   name?: string | null;
+  fallback?: ReactNode;
 };

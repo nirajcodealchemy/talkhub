@@ -39,9 +39,6 @@ export default function GroupInfoPanel({
   const [isSavingAvatar, setIsSavingAvatar] = useState(false);
   const [selectedAvatar, setSelectedAvatar] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
-  const [savedAvatarUrl, setSavedAvatarUrl] = useState(
-    conversation.avatar_url || "",
-  );
   const [activeActionMenuId, setActiveActionMenuId] = useState<string | null>(
     null,
   );
@@ -58,6 +55,9 @@ export default function GroupInfoPanel({
   const currentMember = members.find((member) => member.id === currentUserId);
 
   const isAdmin = currentMember?.role === "admin";
+  const canEditAvatar =
+    (currentMember?.role === "admin" || currentMember?.role === "owner") &&
+    !currentMember?.is_banned;
   const promoteMember = usePromoteGroupMember();
   const {
     data: bannedMembers = [],
@@ -215,9 +215,6 @@ export default function GroupInfoPanel({
       });
 
       if (updateError) throw updateError;
-      // Keep the local image visible immediately after saving; the public
-      // storage URL remains persisted for future sessions.
-      setSavedAvatarUrl(avatarPreview || avatarUrl);
       // Keep the sidebar and chat header in sync without remounting the page.
       if (currentUserId) {
         queryClient.setQueryData(
@@ -284,14 +281,15 @@ export default function GroupInfoPanel({
         {/* Avatar */}
         <div className="relative size-24">
           <Avatar
-            src={avatarPreview || savedAvatarUrl}
+            src={avatarPreview || conversation.avatar_url}
             name={conversation.name}
             size={96}
+            fallback={<Users className="size-10 text-chart-4" />}
             className="size-20"
           />
 
           {/* Camera Button */}
-          {isAdmin && (
+          {canEditAvatar && (
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}

@@ -3,7 +3,7 @@
 import { Button } from "../ui";
 import UserListItem from "./UserListItem";
 import { useRouter } from "next/navigation";
-import { ChatSideBarProps } from "@/src/types";
+import type { ChatConversation, ChatSideBarProps } from "@/src/types";
 import { formatMessageTime } from "@/src/utils";
 import { useLogout, useUsers } from "@/src/hooks";
 import { useLocale, useTranslations } from "next-intl";
@@ -21,8 +21,79 @@ import {
   Loader2,
   MoreVertical,
   UserRoundPen,
+  FileText,
+  Image as ImageIcon,
+  Mic,
+  Video,
+  Film,
+  Tag,
 } from "lucide-react";
 import Avatar from "../common/Avatar";
+
+function GroupLastMessagePreview({
+  conversation,
+}: {
+  conversation: ChatConversation;
+}) {
+  const messageType = conversation.last_message_type;
+
+  if (conversation.is_deleted_for_everyone || messageType === "deleted") {
+    return <span>This message was deleted</span>;
+  }
+
+  if (messageType === "image") {
+    return (
+      <span className="inline-flex items-center gap-1">
+        <ImageIcon size={13} className="shrink-0" />
+        <span>Photo</span>
+      </span>
+    );
+  }
+
+  if (messageType === "sticker" || messageType === "gif") {
+    const label = messageType === "gif" ? "GIF" : "Sticker";
+
+    return (
+      <span className="inline-flex max-w-full items-center gap-1.5">
+        {messageType === "gif" ? (
+          <Film size={13} className="shrink-0" />
+        ) : (
+          <Tag size={13} className="shrink-0" />
+        )}
+        <span className="truncate">{label}</span>
+      </span>
+    );
+  }
+
+  if (messageType === "video") {
+    return (
+      <span className="inline-flex items-center gap-1">
+        <Video size={13} className="shrink-0" />
+        <span>Video</span>
+      </span>
+    );
+  }
+
+  if (messageType === "audio") {
+    return (
+      <span className="inline-flex items-center gap-1">
+        <Mic size={13} className="shrink-0" />
+        <span>Voice message</span>
+      </span>
+    );
+  }
+
+  if (messageType === "file") {
+    return (
+      <span className="inline-flex min-w-0 items-center gap-1">
+        <FileText size={13} className="shrink-0" />
+        <span className="truncate">{conversation.last_message || "File"}</span>
+      </span>
+    );
+  }
+
+  return <span>{conversation.last_message || "Group created"}</span>;
+}
 
 export default function ChatSidebar({
   onSelect,
@@ -286,25 +357,13 @@ export default function ChatSidebar({
                   >
                     {/* Group Avatar */}
                     <div className="h-11 w-11 shrink-0 overflow-hidden rounded-full">
-                      {group.avatar_url || group.avatar ? (
-                        // <Image
-                        //   src={group.avatar_url || group.avatar}
-                        //   alt={group.name}
-                        //   width={44}
-                        //   height={44}
-                        //   className="h-full w-full object-cover"
-                        // />
-                        <Avatar
-                          src={group.avatar_url || group.avatar}
-                          name={group.name}
-                          size={44}
-                          className="h-11 w-11 object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center rounded-full bg-chart-4/10">
-                          <Users className="h-5 w-5 text-chart-4" />
-                        </div>
-                      )}
+                      <Avatar
+                        src={group.avatar_url}
+                        name={group.name}
+                        size={44}
+                        fallback={<Users className="h-5 w-5 text-chart-4" />}
+                        className="h-11 w-11 object-cover"
+                      />
                     </div>
 
                     {/* Group Details */}
@@ -324,8 +383,8 @@ export default function ChatSidebar({
                         )}
                       </div>
 
-                      <p className="truncate text-xs text-muted-foreground">
-                        {group.last_message || "Group created"}
+                      <p className="flex min-w-0 items-center gap-1 truncate text-xs text-muted-foreground">
+                        <GroupLastMessagePreview conversation={group} />
                       </p>
                     </div>
 

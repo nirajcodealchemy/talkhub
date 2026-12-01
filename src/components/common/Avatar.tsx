@@ -12,6 +12,7 @@ export default function Avatar({
   src,
   size,
   className = "",
+  fallback,
 }: AvatarProps) {
   const [imageFailed, setImageFailed] = useState(false);
   const imageSrc = src?.trim() || null;
@@ -35,8 +36,11 @@ export default function Avatar({
           height={size}
           sizes={`${size}px`}
           className="h-full w-full rounded-full object-cover"
+          unoptimized
           onError={() => setImageFailed(true)}
         />
+      ) : fallback ? (
+        fallback
       ) : initial ? (
         <span className="select-none font-semibold text-chart-4">
           {initial}

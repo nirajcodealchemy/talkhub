@@ -227,9 +227,9 @@
       "emptyMessage": "No messages yet. Send a message to start the conversation!"
     },
     "UserListItem": {
-      "image": "Image",
+      "image": "Photo",
       "defaultUser": "User",
-      "document": "Document",
+      "document": "File",
       "youDeletedMessage": "You deleted this message",
       "deletedMessagePlaceholder": "This message was deleted"
     },

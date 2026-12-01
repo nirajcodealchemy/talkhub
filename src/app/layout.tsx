@@ -10,6 +10,7 @@ import {
   Public_Sans,
   Instrument_Sans,
 } from "next/font/google";
+import { Metadata } from "next";
 
 export const instant = false;
 
@@ -32,6 +33,12 @@ const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
 });
+
+export const metadata: Metadata = {
+  icons: {
+    icon: "/icons/message.svg",
+  },
+};
 
 const RootLayout = async ({ children }: { children: ReactNode }) => {
   const messages = await getMessages();

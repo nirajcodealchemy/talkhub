@@ -240,7 +240,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
     content: string,
     replyToId?: string | null,
     stickerUrl?: string | null,
-    messageType: "text" | "sticker" = "text",
+    messageType: "text" | "sticker" | "gif" = "text",
   ) {
     if (
       !selectedId ||

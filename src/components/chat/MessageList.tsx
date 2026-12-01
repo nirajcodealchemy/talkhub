@@ -287,7 +287,7 @@ export default function MessageList({
     <div
       ref={scrollRef}
       onScroll={handleScroll}
-      className="min-h-0 flex-1 overflow-y-auto chat-scrollbar bg-muted px-5 py-5 sm:px-6"
+      className="min-h-0 flex-1 overflow-y-clip chat-scrollbar bg-muted px-5 py-5 sm:px-3"
     >
       <div
         ref={contentRef}
