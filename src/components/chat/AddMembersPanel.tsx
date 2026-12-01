@@ -10,7 +10,6 @@ import { useAddGroupMembers, useSearchUsers } from "@/src/hooks";
 export default function AddMembersPanel({
   onBack,
   onAdded,
-  currentUserId,
   conversationId,
   existingMemberIds,
 }: AddMembersPanelProps) {
@@ -20,23 +19,23 @@ export default function AddMembersPanel({
   const t = useTranslations("screen.AddMember");
 
   const addMembers = useAddGroupMembers();
-  const userSearch = useSearchUsers(
-    search.trim().length >= 2 ? search.trim() : "",
+  const userSearch = useSearchUsers(search.trim());
+  const fetchedUsers = useMemo(
+    () => userSearch.data?.pages.flat() ?? [],
+    [userSearch.data],
   );
-  const fetchedUsers = userSearch.data?.pages.flat() ?? [];
 
-  const availableUsers = useMemo(() => {
-    const existingIds = new Set([...existingMemberIds, currentUserId]);
-
-    return fetchedUsers.filter((user) => !existingIds.has(user.id));
-  }, [fetchedUsers, existingMemberIds, currentUserId]);
+  const existingMemberIdSet = useMemo(
+    () => new Set(existingMemberIds),
+    [existingMemberIds],
+  );
 
   const filteredUsers = useMemo(() => {
     const query = search.trim().toLowerCase();
 
-    if (!query) return availableUsers;
+    if (!query) return fetchedUsers;
 
-    return availableUsers.filter((user) => {
+    return fetchedUsers.filter((user) => {
       const name = user.full_name || user.username || "";
 
       return (
@@ -45,7 +44,11 @@ export default function AddMembersPanel({
         (user.email ?? "").toLowerCase().includes(query)
       );
     });
-  }, [availableUsers, search]);
+  }, [fetchedUsers, search]);
+
+  const selectedMemberIds = selectedIds.filter(
+    (userId) => !existingMemberIdSet.has(userId),
+  );
 
   const toggleUser = (userId: string) => {
     setSelectedIds((previous) =>
@@ -56,12 +59,12 @@ export default function AddMembersPanel({
   };
 
   const handleAddMembers = async () => {
-    if (!selectedIds.length) return;
+    if (!selectedMemberIds.length) return;
 
     try {
       await addMembers.mutateAsync({
         conversationId,
-        memberIds: selectedIds,
+        memberIds: selectedMemberIds,
       });
 
       setSelectedIds([]);
@@ -132,21 +135,14 @@ export default function AddMembersPanel({
           <div className="space-y-1">
             {filteredUsers.map((user) => {
               const name = user.full_name || user.username || "Unknown user";
-
               const isSelected = selectedIds.includes(user.id);
+              const isAlreadyInGroup = existingMemberIdSet.has(user.id);
 
               return (
-                <label
+                <div
                   key={user.id}
-                  className="flex cursor-pointer items-center gap-3 rounded-lg px-1 py-2.5 hover:bg-accent"
+                  className="flex items-center gap-3 rounded-lg px-1 py-2.5 hover:bg-accent"
                 >
-                  <input
-                    type="checkbox"
-                    checked={isSelected}
-                    onChange={() => toggleUser(user.id)}
-                    className="size-4 shrink-0 cursor-pointer accent-chart-4"
-                  />
-
                   <Avatar
                     src={user.avatar_url}
                     name={name}
@@ -170,7 +166,26 @@ export default function AddMembersPanel({
                       </p>
                     )}
                   </div>
-                </label>
+
+                  {isAlreadyInGroup ? (
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {t("alreadyInGroup")}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => toggleUser(user.id)}
+                      className={`shrink-0 cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                        isSelected
+                          ? "bg-chart-4/10 text-chart-4"
+                          : "bg-chart-4 text-white hover:bg-chart-5"
+                      }`}
+                    >
+                      {isSelected ? t("selected") : t("select")}
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>
@@ -211,12 +226,12 @@ export default function AddMembersPanel({
         <button
           type="button"
           onClick={handleAddMembers}
-          disabled={!selectedIds.length || addMembers.isPending}
+          disabled={!selectedMemberIds.length || addMembers.isPending}
           className="h-10 w-full cursor-pointer rounded-lg bg-chart-4 text-sm font-medium text-white transition-colors hover:bg-chart-5 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {addMembers.isPending
             ? "Adding Members..."
-            : `Add ${selectedIds.length} Members`}
+            : `Add ${selectedMemberIds.length} Members`}
         </button>
       </div>
     </aside>

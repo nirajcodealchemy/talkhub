@@ -309,7 +309,6 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   // UI
   const handleReply = (message: ChatMessage | null) => {
     setReplyTo(message);
-    console.log("Reply message:", message);
     requestAnimationFrame(() => {
       messageInputRef.current?.focus();
     });

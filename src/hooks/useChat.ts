@@ -35,7 +35,7 @@ export function useSearchUsers(query: string, enabled = true) {
 
   return useInfiniteQuery({
     queryKey: ["searchUsers", query],
-    enabled: enabled && (query.trim().length === 0 || query.trim().length >= 2),
+    enabled,
 
     initialPageParam: 0,
 

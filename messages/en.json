@@ -249,6 +249,9 @@
     "AddMember": {
       "clear": "Clear",
       "addMembers": "Add Members",
+      "alreadyInGroup": "Already in group",
+      "select": "Select",
+      "selected": "Selected",
       "noUsersFound": "No users found.",
       "tryAnotherSearch": "Try another search."
     },

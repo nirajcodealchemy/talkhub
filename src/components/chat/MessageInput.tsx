@@ -63,7 +63,6 @@ export default function MessageInput({
 
     const messageType = message.message_type;
     const attachmentType = message.attachment_type?.toLowerCase() ?? "";
-    console.log(messageType);
     // Check explicit message types before inspecting URLs.
     if (messageType === "sticker") {
       return t("replyPreview.sticker");
