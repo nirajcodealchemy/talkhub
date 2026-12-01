@@ -52,7 +52,7 @@ export default function CreateGroupModal({
     [searchUsers.data, currentUserId],
   );
 
-  const createGroup = useCreateGroupConversation();
+  const createGroup = useCreateGroupConversation(currentUserId);
 
   const handleCreate = async () => {
     const groupName = title.trim();

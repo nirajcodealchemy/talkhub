@@ -22,7 +22,7 @@ export function useConversations(userId: string) {
     queryFn: async () => {
       // 1. Fetch conversation summaries from PostgreSQL.
       const { data: summariesData, error: summaryError } = await supabase.rpc(
-        "get_user_conversations07",
+        "get_user_conversations",
       );
 
       if (summaryError) throw summaryError;
@@ -177,7 +177,8 @@ export function useConversations(userId: string) {
               })
             : "",
 
-          last_message_timestamp: conv.last_message_at ?? "",
+          last_message_timestamp:
+            conv.last_message_at ?? conv.updated_at ?? conv.created_at ?? "",
 
           last_message_sender: conv.last_message_sender_id ?? undefined,
 

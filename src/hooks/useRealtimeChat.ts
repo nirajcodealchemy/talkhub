@@ -110,6 +110,16 @@ export function useRealtimeConversations(userId: string) {
       )
       .subscribe((status) => {
         console.log("Membership realtime status:", status);
+
+        // The initial conversation query and Realtime subscription start in
+        // parallel. Reconcile once the listener is live so memberships created
+        // during that startup window are not missed.
+        if (status === "SUBSCRIBED") {
+          void queryClient.invalidateQueries({
+            queryKey: ["conversations", userId],
+            exact: true,
+          });
+        }
       });
 
     return () => {

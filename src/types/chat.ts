@@ -262,6 +262,8 @@ export type ConversationSummary = {
   is_group: boolean;
   title: string | null;
   conversation_id: string;
+  created_at?: string | null;
+  updated_at?: string | null;
   avatar_url: string | null;
   last_message_at: string | null;
   last_message_type: string | null;

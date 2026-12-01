@@ -637,7 +637,7 @@ export function useSendImageGroup() {
   });
 }
 
-export function useCreateGroupConversation() {
+export function useCreateGroupConversation(currentUserId?: string) {
   const supabase = createClient();
   const queryClient = useQueryClient();
 
@@ -661,7 +661,10 @@ export function useCreateGroupConversation() {
 
     onSuccess: async () => {
       await queryClient.invalidateQueries({
-        queryKey: ["conversations"],
+        queryKey: currentUserId
+          ? ["conversations", currentUserId]
+          : ["conversations"],
+        exact: !!currentUserId,
       });
     },
   });
