@@ -7,11 +7,13 @@ import { useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ChatConversation } from "@/src/types/chat";
 import { GroupInfoPanelProps, Tab } from "@/src/types/group";
+import ConfirmationModal from "../modal/ConfirmationModal";
 import {
   useBanGroupMember,
   useUnbanGroupMember,
   useBannedGroupMembers,
   usePromoteGroupMember,
+  useDemoteGroupMember,
   useLeaveGroupConversation,
   useDeleteGroupConversation,
 } from "@/src/hooks";
@@ -83,7 +85,7 @@ export default function GroupInfoPanel({
       });
   }, [members, search]);
 
-  type GroupAction = "leave" | "delete" | "ban" | "unban" | null;
+  type GroupAction = "leave" | "delete" | "ban" | "unban" | "demote" | null;
 
   const [confirmAction, setConfirmAction] = useState<GroupAction>(null);
 
@@ -94,12 +96,14 @@ export default function GroupInfoPanel({
 
   const banMember = useBanGroupMember();
   const unbanMember = useUnbanGroupMember();
+  const demoteMember = useDemoteGroupMember();
 
   const isActionPending =
     leaveGroup.isPending ||
     deleteGroup.isPending ||
     banMember.isPending ||
-    unbanMember.isPending;
+    unbanMember.isPending ||
+    demoteMember.isPending;
 
   const [selectedMember, setSelectedMember] = useState<{
     id: string;
@@ -138,6 +142,13 @@ export default function GroupInfoPanel({
         if (!selectedMember) return;
 
         await unbanMember.mutateAsync({
+          conversationId: conversation.id,
+          memberId: selectedMember.id,
+        });
+      } else if (confirmAction === "demote") {
+        if (!selectedMember) return;
+
+        await demoteMember.mutateAsync({
           conversationId: conversation.id,
           memberId: selectedMember.id,
         });
@@ -462,13 +473,19 @@ export default function GroupInfoPanel({
                       )}
                     </div>
 
-                    {member.role === "admin" ? (
+                    {member.role === "admin" && (
                       <span className="shrink-0 rounded-full bg-chart-4/15 px-3 py-1 text-[10px] font-medium text-chart-4">
                         {t("admin")}
                       </span>
-                    ) : (
-                      isAdmin &&
-                      member.id !== currentUserId && (
+                    )}
+                    {member.role === "owner" && (
+                      <span className="shrink-0 rounded-full bg-chart-4/15 px-3 py-1 text-[10px] font-medium text-chart-4">
+                        {t("owner")}
+                      </span>
+                    )}
+                    {isAdmin &&
+                      member.id !== currentUserId &&
+                      (member.role === "member" || member.role === "admin") && (
                         <div className="relative shrink-0">
                           {/* Three-dot menu button */}
                           <button
@@ -487,56 +504,66 @@ export default function GroupInfoPanel({
 
                           {/* Dropdown menu */}
                           {activeActionMenuId === member.id && (
-                            <div className="absolute right-0 top-full z-50 mt-1 w-36 overflow-hidden rounded-lg border border-border bg-background p-1 shadow-lg">
-                              {/* Make Admin */}
-                              <button
-                                type="button"
-                                disabled={promoteMember.isPending}
-                                onClick={async () => {
-                                  setActiveActionMenuId(null);
+                            <div className="absolute right-0 top-full z-50 mt-1 w-44 overflow-hidden rounded-lg border border-border bg-background p-1 shadow-lg">
+                              {member.role === "member" ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={promoteMember.isPending}
+                                    onClick={async () => {
+                                      setActiveActionMenuId(null);
 
-                                  try {
-                                    await promoteMember.mutateAsync({
-                                      conversationId: conversation.id,
-                                      memberId: member.id,
-                                    });
-                                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                                  } catch (error: any) {
-                                    console.error("Failed to promote member:", {
-                                      message: error?.message,
-                                      code: error?.code,
-                                      details: error?.details,
-                                      hint: error?.hint,
-                                    });
-                                  }
-                                }}
-                                className="w-full rounded-md cursor-pointer px-3 py-2 text-left text-xs font-medium text-chart-4 hover:bg-accent disabled:opacity-50"
-                              >
-                                Make Admin
-                              </button>
+                                      try {
+                                        await promoteMember.mutateAsync({
+                                          conversationId: conversation.id,
+                                          memberId: member.id,
+                                        });
+                                      } catch (error) {
+                                        console.error(
+                                          "Failed to promote member:",
+                                          error,
+                                        );
+                                      }
+                                    }}
+                                    className="w-full cursor-pointer rounded-md px-3 py-2 text-left text-xs font-medium text-chart-4 hover:bg-accent disabled:opacity-50"
+                                  >
+                                    {t("makeAdmin")}
+                                  </button>
 
-                              {/* Ban */}
-                              <button
-                                type="button"
-                                disabled={isActionPending}
-                                onClick={() => {
-                                  setActiveActionMenuId(null);
-                                  setSelectedMember({
-                                    id: member.id,
-                                    name,
-                                  });
-                                  setActionError("");
-                                  setConfirmAction("ban");
-                                }}
-                                className="w-full cursor-pointer rounded-md px-3 py-2 text-left text-xs font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
-                              >
-                                Ban
-                              </button>
+                                  <button
+                                    type="button"
+                                    disabled={isActionPending}
+                                    onClick={() => {
+                                      setActiveActionMenuId(null);
+                                      setSelectedMember({ id: member.id, name });
+                                      setActionError("");
+                                      setConfirmAction("ban");
+                                    }}
+                                    className="w-full cursor-pointer rounded-md px-3 py-2 text-left text-xs font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                                  >
+                                    {t("banMember")}
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={demoteMember.isPending}
+                                  onClick={() => {
+                                    setActiveActionMenuId(null);
+                                    setSelectedMember({ id: member.id, name });
+                                    setActionError("");
+                                    setConfirmAction("demote");
+                                  }}
+                                  className="w-full cursor-pointer rounded-md px-3 py-2 text-left text-xs font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                                >
+                                  {t("demoteToMember")}
+                                </button>
+                              )}
                             </div>
                           )}
                         </div>
                       )
-                    )}
+                    }
                   </div>
                 );
               })}
@@ -628,7 +655,7 @@ export default function GroupInfoPanel({
         )}
       </div>
       {/* Confirmation modal */}
-      {confirmAction && (
+      {confirmAction && confirmAction !== "demote" && (
         <div
           className="fixed inset-0 z-70 flex items-center justify-center bg-black/60 px-4"
           role="presentation"
@@ -718,6 +745,22 @@ export default function GroupInfoPanel({
           </div>
         </div>
       )}
+      <ConfirmationModal
+        isOpen={confirmAction === "demote"}
+        title={t("demoteAdminTitle")}
+        message={
+          actionError ||
+          t("demoteAdminDescription", { name: selectedMember?.name ?? "" })
+        }
+        confirm={t("demoteToMember")}
+        loading={demoteMember.isPending}
+        onCancel={() => {
+          setConfirmAction(null);
+          setSelectedMember(null);
+          setActionError("");
+        }}
+        onConfirm={() => void handleConfirmAction()}
+      />
     </aside>
   );
 }

@@ -775,6 +775,35 @@ export function usePromoteGroupMember() {
   });
 }
 
+export function useDemoteGroupMember() {
+  const supabase = createClient();
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({
+      conversationId,
+      memberId,
+    }: {
+      conversationId: string;
+      memberId: string;
+    }) => {
+      const { data, error } = await supabase.rpc("demote_group_member", {
+        p_conversation_id: conversationId,
+        p_member_id: memberId,
+      });
+
+      if (error) throw error;
+      return data;
+    },
+
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["conversations"],
+      });
+    },
+  });
+}
+
 export function useBanGroupMember() {
   const supabase = createClient();
   const queryClient = useQueryClient();
