@@ -13,6 +13,8 @@ import {
   MessageTextContent,
   DeleteMessageModal,
   MessageImageGallery,
+  MessageMediaPreview,
+  MessageStickerPreview,
 } from "./message";
 import {
   useMyTopReactions,
@@ -54,7 +56,9 @@ export default function MessageItem({
   const repliedMessage = message.reply_to_message;
   const stickerMediaUrl =
     message.sticker_url ||
-    (/^https?:\/\//i.test(message.content) ? message.content : null);
+    (/^https?:\/\//i.test(message.content)
+      ? message.content
+      : message.attachment_url);
   const t = useTranslations("screen.chat.MessageItem");
   const isRead = !!message.read_at || message.status === "read";
 
@@ -325,15 +329,10 @@ export default function MessageItem({
               {(message.message_type === "sticker" ||
                 message.message_type === "gif") && (
                 <div className="max-w-[220px]">
-                  {stickerMediaUrl ? (
-                    <Image
-                      src={stickerMediaUrl}
-                      alt={message.message_type === "gif" ? "GIF" : "Sticker"}
-                      width={220}
-                      height={220}
-                      unoptimized
-                      className="block h-auto max-h-[220px] w-auto max-w-full object-contain"
-                      loading="lazy"
+                  {stickerMediaUrl || message.attachment_path ? (
+                    <MessageStickerPreview
+                      message={message}
+                      source={stickerMediaUrl || ""}
                     />
                   ) : (
                     <span className="text-sm text-muted-foreground">
@@ -348,6 +347,11 @@ export default function MessageItem({
                 message.content !== stickerMediaUrl && (
                   <MessageTextContent message={message} isMine={isMine} />
                 )}
+
+              {(message.message_type === "video" ||
+                message.message_type === "audio") && (
+                <MessageMediaPreview message={message} />
+              )}
 
               {/* File attachment */}
               <MessageAttachment message={message} isMine={isMine} />

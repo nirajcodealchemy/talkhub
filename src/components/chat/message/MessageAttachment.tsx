@@ -1,17 +1,51 @@
 "use client";
 
-import { useLocale } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { formatFileSize } from "@/src/utils";
-import { Download, FileText } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Download, FileText, Loader2 } from "lucide-react";
 import type { ChatAttachmentProps } from "@/src/types";
+import {
+  downloadAttachment,
+  refreshAttachmentUrl,
+} from "./attachmentDownload";
 
 export default function MessageAttachment({
   message,
   isMine,
 }: ChatAttachmentProps) {
   const locale = useLocale();
+  const t = useTranslations("screen.chat.MessageItem");
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState(false);
+  const [refreshedAttachment, setRefreshedAttachment] = useState<{
+    baseUrl: string | null;
+    url: string;
+  } | null>(null);
+  const attachmentUrl =
+    refreshedAttachment &&
+    refreshedAttachment.baseUrl === (message.attachment_url ?? null)
+      ? refreshedAttachment.url
+      : message.attachment_url;
 
-  if (message.message_type !== "file" || !message.attachment_url) {
+  useEffect(() => {
+    if (attachmentUrl || !message.attachment_path) return;
+    void refreshAttachmentUrl(message.attachment_path)
+      .then((url) =>
+        setRefreshedAttachment({
+          baseUrl: message.attachment_url ?? null,
+          url,
+        }),
+      )
+      .catch((error) => {
+        console.error("Attachment preview URL refresh failed:", error);
+      });
+  }, [attachmentUrl, message.attachment_path, message.attachment_url]);
+
+  if (
+    message.message_type !== "file" ||
+    (!attachmentUrl && !message.attachment_path)
+  ) {
     return null;
   }
 
@@ -25,44 +59,93 @@ export default function MessageAttachment({
     year: "numeric",
   });
 
+  const handleDownload = async () => {
+    if (isDownloading) return;
+    setIsDownloading(true);
+    setDownloadError(false);
+
+    try {
+      let url = attachmentUrl;
+      if (!url && message.attachment_path) {
+        url = await refreshAttachmentUrl(message.attachment_path);
+        setRefreshedAttachment({
+          baseUrl: message.attachment_url ?? null,
+          url,
+        });
+      }
+      if (!url) throw new Error("Attachment is unavailable.");
+
+      try {
+        await downloadAttachment(url, fileName);
+      } catch (error) {
+        if (!message.attachment_path) throw error;
+        url = await refreshAttachmentUrl(message.attachment_path);
+        setRefreshedAttachment({
+          baseUrl: message.attachment_url ?? null,
+          url,
+        });
+        await downloadAttachment(url, fileName);
+      }
+    } catch (error) {
+      console.error("Attachment download failed:", error);
+      setDownloadError(true);
+    } finally {
+      setIsDownloading(false);
+    }
+  };
+
   return (
-    <a
-      href={message.attachment_url}
-      target="_blank"
-      rel="noopener noreferrer"
-      download={message.attachment_name || true}
-      className={`flex w-[230px] max-w-full items-center gap-3 rounded-xl p-2.5 transition-colors ${
-        isMine
-          ? "bg-white/15 hover:bg-white/20"
-          : "bg-background/80 hover:bg-background"
-      }`}
-    >
-      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-white">
-        <FileText size={25} className="text-red-500" strokeWidth={2} />
-      </div>
-
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-[13px] font-semibold">{fileName}</p>
-
-        <p
-          className={`mt-1 text-[10px] ${
-            isMine ? "text-primary-foreground/75" : "text-muted-foreground"
-          }`}
-        >
-          {fileDate}
-          {message.attachment_size
-            ? ` · ${formatFileSize(message.attachment_size)}`
-            : ""}
-          {` · ${fileExtension}`}
-        </p>
-      </div>
-
-      <Download
-        size={17}
-        className={`shrink-0 ${
-          isMine ? "text-primary-foreground/80" : "text-chart-4"
+    <>
+      <button
+        type="button"
+        onClick={() => void handleDownload()}
+        disabled={isDownloading}
+        aria-label={t("download")}
+        className={`flex w-[230px] max-w-full cursor-pointer items-center gap-3 rounded-xl p-2.5 text-left transition-colors disabled:cursor-wait ${
+          isMine
+            ? "bg-white/15 hover:bg-white/20"
+            : "bg-background/80 hover:bg-background"
         }`}
-      />
-    </a>
+      >
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-white">
+          <FileText size={25} className="text-red-500" strokeWidth={2} />
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[13px] font-semibold">{fileName}</p>
+
+          <p
+            className={`mt-1 text-[10px] ${
+              isMine ? "text-primary-foreground/75" : "text-muted-foreground"
+            }`}
+          >
+            {fileDate}
+            {message.attachment_size
+              ? ` · ${formatFileSize(message.attachment_size)}`
+              : ""}
+            {` · ${fileExtension}`}
+          </p>
+        </div>
+
+        {isDownloading ? (
+          <Loader2
+            size={17}
+            className={`shrink-0 animate-spin ${isMine ? "text-primary-foreground/80" : "text-chart-4"}`}
+          />
+        ) : (
+          <Download
+            size={17}
+            className={`shrink-0 ${
+              isMine ? "text-primary-foreground/80" : "text-chart-4"
+            }`}
+          />
+        )}
+      </button>
+      {downloadError && (
+        <p role="alert" className="mt-1 text-xs text-destructive">
+          {t("downloadError")}
+        </p>
+      )}
+    </>
   );
 }

@@ -17,6 +17,7 @@ import {
   MoreVertical,
   FaceSlightlySmiling,
 } from "lucide-react";
+import { downloadAttachment, downloadAttachmentAs } from "./attachmentDownload";
 
 type Props = {
   isMine: boolean;
@@ -46,6 +47,7 @@ export default function MessageContextMenu({
   const [isOpen, setIsOpen] = useState(false);
   const [copySuccess, setCopySuccess] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [downloadFailed, setDownloadFailed] = useState(false);
   const [isReactionOpen, setIsReactionOpen] = useState(false);
   const [isAllEmojiOpen, setIsAllEmojiOpen] = useState(false);
   const [position, setPosition] = useState({ top: 0, left: 0 });
@@ -62,6 +64,9 @@ export default function MessageContextMenu({
   const allEmojiPickerRef = useRef<HTMLDivElement>(null);
 
   const isDeleted = message.is_deleted_for_everyone || message.deleted_for_me;
+  const canDownloadAttachment =
+    !!message.attachment_url &&
+    ["image", "file", "video", "audio"].includes(message.message_type ?? "");
 
   const t = useTranslations("screen.chat.MessageItem");
   // const t2 = useTranslations("screen.chat.ConversationInfoModal");
@@ -146,7 +151,13 @@ export default function MessageContextMenu({
     if (!rect) return;
 
     const menuWidth = 176;
-    const menuHeight = isImageGroup && !isMine ? 160 : 120;
+    const menuHeight = canDownloadAttachment
+      ? isImageGroup
+        ? 260
+        : 220
+      : isImageGroup && !isMine
+        ? 160
+        : 120;
 
     setPosition({
       top: Math.max(
@@ -203,13 +214,37 @@ export default function MessageContextMenu({
     }
   };
 
+  const handleAttachmentDownload = async (saveAs: boolean) => {
+    if (!message.attachment_url || isDownloading) return;
+
+    setIsOpen(false);
+    setIsDownloading(true);
+    setDownloadFailed(false);
+
+    try {
+      const filename = message.attachment_name || message.content || "File";
+      if (saveAs) {
+        await downloadAttachmentAs(message.attachment_url, filename);
+      } else {
+        await downloadAttachment(message.attachment_url, filename);
+      }
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      console.error("Attachment download failed:", error);
+      setDownloadFailed(true);
+      window.setTimeout(() => setDownloadFailed(false), 3000);
+    } finally {
+      setIsDownloading(false);
+    }
+  };
+
   const handleOpenAllEmojis = () => {
     setIsAllEmojiOpen((open) => !open);
   };
 
   if (
     isDeleted ||
-    !["text", "image", "file", "sticker", "gif"].includes(
+    !["text", "image", "file", "video", "audio", "sticker", "gif"].includes(
       message.message_type ?? "",
     )
   ) {
@@ -223,6 +258,17 @@ export default function MessageContextMenu({
           <div className="rounded-lg bg-foreground px-4 py-2.5 text-sm font-medium text-background shadow-lg">
             {/* Text copied! */}
             {t("textCopied")}
+          </div>
+        </div>
+      )}
+
+      {downloadFailed && (
+        <div
+          role="alert"
+          className="fixed bottom-6 left-1/2 z-[150] -translate-x-1/2"
+        >
+          <div className="rounded-lg bg-destructive px-4 py-2.5 text-sm font-medium text-destructive-foreground shadow-lg">
+            {t("downloadError")}
           </div>
         </div>
       )}
@@ -348,6 +394,29 @@ export default function MessageContextMenu({
               style={{ top: position.top, left: position.left }}
               className="fixed z-9999 w-44 overflow-hidden rounded-lg border border-border bg-popover p-1 shadow-xl"
             >
+              {canDownloadAttachment && (
+                <>
+                  {/* <button
+                    type="button"
+                    disabled={isDownloading}
+                    onClick={() => void handleAttachmentDownload(false)}
+                    className="flex w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-accent disabled:cursor-wait disabled:opacity-50"
+                  >
+                    {isDownloading ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+                    {isDownloading ? t("downloading") : t("download")}
+                  </button> */}
+                  <button
+                    type="button"
+                    disabled={isDownloading}
+                    onClick={() => void handleAttachmentDownload(true)}
+                    className="flex w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-accent disabled:cursor-wait disabled:opacity-50"
+                  >
+                    <Download size={16} />
+                    {t("downloadAs")}
+                  </button>
+                </>
+              )}
+
               {!isMine && isImageGroup && (
                 <button
                   type="button"

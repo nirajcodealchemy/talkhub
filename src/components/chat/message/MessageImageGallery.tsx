@@ -3,9 +3,10 @@
 import Image from "next/image";
 import { useTranslations } from "next-intl";
 import { formatFileSize } from "@/src/utils";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
 import type { ChatMessage, MessageImageGalleryProps } from "@/src/types";
+import { downloadAttachment, refreshAttachmentUrl } from "./attachmentDownload";
 
 const STORAGE_KEY = "talkhub_downloaded_images";
 
@@ -21,6 +22,8 @@ export default function MessageImageGallery({
     new Set(),
   );
   const [activeImageIndex, setActiveImageIndex] = useState<number | null>(null);
+  const [refreshedUrls, setRefreshedUrls] = useState<Record<string, string>>({});
+  const refreshAttempts = useRef(new Set<string>());
 
   const images = useMemo(
     () =>
@@ -36,6 +39,31 @@ export default function MessageImageGallery({
   const visibleImages = images.slice(0, 4);
   const remainingCount = images.length - 4;
   const caption = images.find((image) => image.content?.trim())?.content ?? "";
+
+  const getImageUrl = useCallback(
+    (image: ChatMessage) => refreshedUrls[image.id] || image.attachment_url,
+    [refreshedUrls],
+  );
+
+  const refreshImageUrl = useCallback(async (image: ChatMessage) => {
+    if (!image.attachment_path || refreshAttempts.current.has(image.id)) return;
+
+    refreshAttempts.current.add(image.id);
+    try {
+      const url = await refreshAttachmentUrl(image.attachment_path);
+      setRefreshedUrls((current) => ({ ...current, [image.id]: url }));
+    } catch (error) {
+      console.error("Image preview URL refresh failed:", error);
+    }
+  }, []);
+
+  useEffect(() => {
+    images.forEach((image) => {
+      if (!getImageUrl(image) && image.attachment_path) {
+        void refreshImageUrl(image);
+      }
+    });
+  }, [images, getImageUrl, refreshImageUrl]);
 
   const accessibleImageIndexes = useMemo(
     () =>
@@ -78,36 +106,18 @@ export default function MessageImageGallery({
     }
 
     try {
-      const savePickerWindow = window as Window & {
-        showSaveFilePicker?: (options: { suggestedName: string }) => Promise<{
-          createWritable: () => Promise<{
-            write: (data: Blob) => Promise<void>;
-            close: () => Promise<void>;
-            abort: () => Promise<void>;
-          }>;
-        }>;
-      };
-
-      if (!savePickerWindow.showSaveFilePicker) {
-        throw new Error("Your browser does not support Save As downloads.");
-      }
-
-      const fileHandle = await savePickerWindow.showSaveFilePicker({
-        suggestedName: fileName?.trim() || "image",
-      });
-
-      const response = await fetch(imageUrl);
-      if (!response.ok) throw new Error("Image download failed.");
-
-      const blob = await response.blob();
-      const writable = await fileHandle.createWritable();
-
+      const selectedImage = images.find((image) => image.id === imageId);
+      let url = (selectedImage && getImageUrl(selectedImage)) || imageUrl;
       try {
-        await writable.write(blob);
-        await writable.close();
+        await downloadAttachment(url, fileName?.trim() || "image");
       } catch (error) {
-        await writable.abort().catch(() => undefined);
-        throw error;
+        if (!selectedImage?.attachment_path) throw error;
+        url = await refreshAttachmentUrl(selectedImage.attachment_path);
+        setRefreshedUrls((current) => ({
+          ...current,
+          [selectedImage.id]: url,
+        }));
+        await downloadAttachment(url, fileName?.trim() || "image");
       }
 
       const savedIds = localStorage.getItem(STORAGE_KEY);
@@ -173,10 +183,17 @@ export default function MessageImageGallery({
 
   if (message.message_type !== "image") return null;
 
-  if (!isImageGroup && !message.attachment_url) return null;
+  if (
+    !isImageGroup &&
+    !message.attachment_url &&
+    !message.attachment_path
+  ) {
+    return null;
+  }
 
   const renderDownloadButton = (image: ChatMessage, compact = false) => {
-    if (isMine || downloadedImageIds.has(image.id) || !image.attachment_url) {
+    const url = getImageUrl(image);
+    if (isMine || downloadedImageIds.has(image.id) || !url) {
       return null;
     }
 
@@ -186,7 +203,7 @@ export default function MessageImageGallery({
         onClick={(event) => {
           event.stopPropagation();
           void handleDownload(
-            image.attachment_url!,
+            url,
             image.attachment_name,
             image.id,
           );
@@ -251,10 +268,11 @@ export default function MessageImageGallery({
                     isAccessible ? "cursor-zoom-in" : "cursor-not-allowed"
                   } ${isThreeImageLayout && index === 0 ? "row-span-2" : ""}`}
                 >
-                  {image.attachment_url ? (
+                  {getImageUrl(image) ? (
                     <>
                       <img
-                        src={image.attachment_url}
+                        src={getImageUrl(image)!}
+                        onError={() => void refreshImageUrl(image)}
                         alt={image.attachment_name || t("sharedAttachment")}
                         loading="lazy"
                         className={`h-full w-full object-cover transition-all duration-300 ${
@@ -308,7 +326,8 @@ export default function MessageImageGallery({
             }}
           >
             <Image
-              src={message.attachment_url!}
+              src={getImageUrl(message)!}
+              onError={() => void refreshImageUrl(message)}
               alt={message.attachment_name || t("sharedAttachment")}
               loading="lazy"
               height={320}
@@ -396,10 +415,14 @@ export default function MessageImageGallery({
               </button>
             )}
 
-            {images[activeImageIndex]?.attachment_url ? (
+            {images[activeImageIndex] &&
+            getImageUrl(images[activeImageIndex]) ? (
               <img
                 key={images[activeImageIndex].id}
-                src={images[activeImageIndex].attachment_url!}
+                src={getImageUrl(images[activeImageIndex])!}
+                onError={() =>
+                  void refreshImageUrl(images[activeImageIndex])
+                }
                 alt={
                   images[activeImageIndex].attachment_name ||
                   `Image ${activeImageIndex + 1}`
@@ -444,9 +467,10 @@ export default function MessageImageGallery({
                       !isAccessible ? "cursor-not-allowed" : "cursor-pointer"
                     }`}
                   >
-                    {image.attachment_url && (
+                    {getImageUrl(image) && (
                       <Image
-                        src={image.attachment_url}
+                        src={getImageUrl(image)!}
+                        onError={() => void refreshImageUrl(image)}
                         alt=""
                         width={48}
                         height={48}
