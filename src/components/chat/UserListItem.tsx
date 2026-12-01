@@ -105,7 +105,7 @@ export default function UserListItem({
       );
     }
 
-    // Keep sticker and GIF previews compact and media-free.
+    // Keep sticker and  previews compact and media-free.
     if (lastMessageType === "sticker" || lastMessageType === "gif") {
       const mediaLabel = lastMessageType === "gif" ? "GIF" : "Sticker";
 

@@ -109,7 +109,7 @@ export function useConversations(userId: string) {
           : profile?.full_name || profile?.username || "User";
 
         const groupAvatarUrl = conv.is_group
-          ? avatarUrlsByConversation.get(conv.conversation_id) ?? null
+          ? (avatarUrlsByConversation.get(conv.conversation_id) ?? null)
           : null;
 
         // Groups use only their own avatar; private chats use the other user's profile.

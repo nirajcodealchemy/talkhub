@@ -141,7 +141,20 @@
         "editingMessage": "Editing message",
         "typeMessage": "Type your message...",
         "bannedFromGroup": "You are banned from this group",
-        "bannedFromGroupDescription": "You cannot send messages in this group until the group admin unbans you."
+        "bannedFromGroupDescription": "You cannot send messages in this group until the group admin unbans you.",
+        "replyingTo": "Replying to {name}",
+        "unknownUser": "Unknown user",
+        "cancelReply": "Cancel reply",
+        "replyPreview": {
+          "sticker": "Sticker",
+          "gif": "GIF",
+          "photo": "Photo",
+          "audio": "Audio",
+          "video": "Video",
+          "attachment": "Attachment",
+          "deleted": "This message was deleted",
+          "deletedForMe": "You deleted this message"
+        }
       },
       "MessageItem": {
         "edit": "Edit",

@@ -4,7 +4,7 @@
 import Image from "next/image";
 import { useMessages } from "@/src/hooks";
 import { useTranslations } from "next-intl";
-import { MessageInputProps } from "@/src/types";
+import type { ChatMessage, MessageInputProps } from "@/src/types";
 import { useRef, useState, DragEvent, useEffect } from "react";
 import { FileIcon, MicIcon, PlusIcon, SendIcon } from "../icons";
 import { X, Paperclip, Loader2, ShieldAlert } from "lucide-react";
@@ -51,6 +51,59 @@ export default function MessageInput({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const t = useTranslations("screen.chat.MessageInput");
+
+  const getReplyPreviewLabel = (message: ChatMessage) => {
+    if (message.is_deleted_for_everyone) {
+      return t("replyPreview.deleted");
+    }
+
+    if (message.deleted_for_me) {
+      return t("replyPreview.deletedForMe");
+    }
+
+    const messageType = message.message_type;
+    const attachmentType = message.attachment_type?.toLowerCase() ?? "";
+    console.log(messageType);
+    // Check explicit message types before inspecting URLs.
+    if (messageType === "sticker") {
+      return t("replyPreview.sticker");
+    }
+
+    if (
+      messageType === "gif" ||
+      attachmentType === "image/gif" ||
+      /\.gif(?:$|[?#])/i.test(message.attachment_url || message.content || "")
+    ) {
+      return t("replyPreview.gif");
+    }
+
+    if (messageType === "image" || attachmentType.startsWith("image/")) {
+      return t("replyPreview.photo");
+    }
+
+    if (messageType === "video" || attachmentType.startsWith("video/")) {
+      return t("replyPreview.video");
+    }
+
+    if (messageType === "audio" || attachmentType.startsWith("audio/")) {
+      return t("replyPreview.audio");
+    }
+
+    if (
+      messageType === "file" ||
+      message.attachment_name ||
+      message.attachment_path ||
+      message.attachment_url
+    ) {
+      return (
+        message.attachment_name ||
+        message.content ||
+        t("replyPreview.attachment")
+      );
+    }
+
+    return message.content || t("replyPreview.attachment");
+  };
 
   useEffect(() => {
     if (!editingMessage) return;
@@ -265,6 +318,7 @@ export default function MessageInput({
       }
     } catch (error) {
       console.error("Message sending failed:", error);
+      console.error("Error details:", JSON.stringify(error, null, 2));
     } finally {
       setIsSending(false);
     }
@@ -386,13 +440,15 @@ export default function MessageInput({
             <div className="flex items-center justify-between rounded-lg border-l-4 border-chart-4 bg-chart-4/5 px-3 py-2">
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-chart-4">
-                  Replying to{" "}
-                  {replyTo.sender_profile?.full_name ||
-                    replyTo.sender_profile?.username ||
-                    "Unknown user"}
+                  {t("replyingTo", {
+                    name:
+                      replyTo.sender_profile?.full_name ||
+                      replyTo.sender_profile?.username ||
+                      t("unknownUser"),
+                  })}
                 </p>
                 <p className="truncate text-xs text-muted-foreground">
-                  {replyTo.content || "Attachment"}
+                  {getReplyPreviewLabel(replyTo)}
                 </p>
               </div>
 
@@ -400,7 +456,7 @@ export default function MessageInput({
                 type="button"
                 onClick={onCancelReply}
                 className="ml-3 shrink-0 cursor-pointer rounded-full p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-                aria-label="Cancel reply"
+                aria-label={t("cancelReply")}
               >
                 <X size={18} />
               </button>

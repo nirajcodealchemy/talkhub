@@ -431,6 +431,7 @@ export function useSendMessage(currentUserId: string) {
 
     onError: (error, variables, context) => {
       console.error("Message sending failed:", error);
+      console.error("Error details:", JSON.stringify(error, null, 2));
 
       if (!context) return;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

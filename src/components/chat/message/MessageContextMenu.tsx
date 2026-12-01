@@ -209,7 +209,9 @@ export default function MessageContextMenu({
 
   if (
     isDeleted ||
-    !["text", "image", "file", "sticker"].includes(message.message_type ?? "")
+    !["text", "image", "file", "sticker", "gif"].includes(
+      message.message_type ?? "",
+    )
   ) {
     return null;
   }
@@ -243,7 +245,8 @@ export default function MessageContextMenu({
         </button>
 
         {message.message_type !== "image" &&
-          message.message_type !== "sticker" && (
+          message.message_type !== "sticker" &&
+          message.message_type !== "gif" && (
             <button
               type="button"
               title={t("copyMessage")}

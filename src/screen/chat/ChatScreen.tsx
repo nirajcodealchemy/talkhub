@@ -243,10 +243,10 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
     stickerUrl?: string | null,
     messageType: "text" | "sticker" | "gif" = "text",
   ) {
-    if (
-      !selectedId ||
-      (!content.trim() && !(messageType === "sticker" && stickerUrl))
-    ) {
+    const hasMediaUrl =
+      (messageType === "sticker" || messageType === "gif") && !!stickerUrl;
+
+    if (!selectedId || (!content.trim() && !hasMediaUrl)) {
       return;
     }
 
@@ -262,6 +262,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
       setReplyTo(null);
     } catch (error) {
       console.error("Message sending failed:", error);
+      console.error("Error details:", JSON.stringify(error, null, 2));
     }
   }
 
@@ -308,7 +309,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   // UI
   const handleReply = (message: ChatMessage | null) => {
     setReplyTo(message);
-
+    console.log("Reply message:", message);
     requestAnimationFrame(() => {
       messageInputRef.current?.focus();
     });

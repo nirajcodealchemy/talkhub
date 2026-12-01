@@ -160,45 +160,6 @@ export function useRealtimeConversations(userId: string) {
       );
 
       for (const conversationId of conversationIds) {
-        newChannel = newChannel.on(
-          "postgres_changes",
-          {
-            event: "UPDATE",
-            schema: "public",
-            table: "conversations",
-            filter: `id=eq.${conversationId}`,
-          },
-          (payload) => {
-            const updated = payload.new as {
-              id: string;
-              avatar_url: string | null;
-            };
-
-            queryClient.setQueryData<ChatConversation[]>(
-              conversationKey,
-              (old) =>
-                old?.map((conversation) => {
-                  if (
-                    conversation.id !== updated.id ||
-                    !conversation.is_group
-                  ) {
-                    return conversation;
-                  }
-
-                  const avatarUrl = updated.avatar_url?.trim() || null;
-
-                  return {
-                    ...conversation,
-                    avatar: avatarUrl ?? "",
-                    avatar_url: avatarUrl,
-                  };
-                }),
-            );
-
-            refreshConversations();
-          },
-        );
-
         // INSERT: New messages in this conversation only.
         newChannel = newChannel.on(
           "postgres_changes",
@@ -226,69 +187,9 @@ export function useRealtimeConversations(userId: string) {
               sticker_url: string | null;
             };
 
-            const latestMessageType =
-              message.message_type === "file" &&
-              message.attachment_type?.startsWith("video/")
-                ? "video"
-                : message.message_type === "file" &&
-                    message.attachment_type?.startsWith("audio/")
-                  ? "audio"
-                  : message.message_type;
-
-            const latestMediaUrl =
-              message.message_type === "sticker" ||
-              message.message_type === "gif"
-                ? (message.sticker_url ??
-                  (/^https?:\/\//i.test(message.content ?? "")
-                    ? message.content
-                    : null))
-                : null;
-
-            queryClient.setQueryData<ChatConversation[]>(
-              conversationKey,
-              (old) => {
-                if (!old) return old;
-
-                return old.map((conversation) => {
-                  if (conversation.id !== message.conversation_id) {
-                    return conversation;
-                  }
-
-                  const currentTimestamp = conversation.last_message_timestamp
-                    ? Date.parse(conversation.last_message_timestamp)
-                    : 0;
-                  const incomingTimestamp = Date.parse(message.created_at);
-                  const isOlderMessage =
-                    incomingTimestamp < currentTimestamp ||
-                    (incomingTimestamp === currentTimestamp &&
-                      !!conversation.last_message_id &&
-                      message.id.localeCompare(conversation.last_message_id) <=
-                        0);
-
-                  if (isOlderMessage) return conversation;
-
-                  return {
-                    ...conversation,
-                    last_message_id: message.id,
-                    last_message: message.content ?? "",
-                    last_message_type: latestMessageType,
-                    last_message_media_url: latestMediaUrl,
-                    last_message_sender: message.sender_id,
-                    last_message_timestamp: message.created_at,
-                    last_message_time: new Date(
-                      message.created_at,
-                    ).toLocaleTimeString([], {
-                      hour: "numeric",
-                      minute: "2-digit",
-                    }),
-                    last_message_delivered: false,
-                    last_message_read: false,
-                    is_deleted_for_me: false,
-                    is_deleted_for_everyone: false,
-                  };
-                });
-              },
-            );
+            // Recalculate unread counts as soon as the committed insert arrives.
+            // Delivery receipts are independent and should not delay the badge.
+            refreshConversations();
 
             if (message.sender_id !== userId) {
               // Mark incoming messages as delivered.
@@ -303,8 +204,6 @@ export function useRealtimeConversations(userId: string) {
                 console.error("Delivery receipt failed:", deliveryError);
               }
             }
-
-            refreshConversations();
 
             // Refresh message cache if it exists for this conversation.
             void queryClient.invalidateQueries({
@@ -346,9 +245,7 @@ export function useRealtimeConversations(userId: string) {
                 return old.map((conversation) => {
                   if (
                     conversation.id !== updated.conversation_id ||
-                    (conversation.last_message_id
-                      ? conversation.last_message_id !== updated.id
-                      : conversation.last_message_timestamp !== updated.created_at)
+                    conversation.last_message_timestamp !== updated.created_at
                   ) {
                     return conversation;
                   }
@@ -367,14 +264,14 @@ export function useRealtimeConversations(userId: string) {
                     last_message_type: updated.is_deleted_for_everyone
                       ? "deleted"
                       : updated.message_type,
-                    last_message_media_url: updated.is_deleted_for_everyone
-                      ? null
-                      : (updated.sticker_url ??
-                        ((updated.message_type === "sticker" ||
-                          updated.message_type === "gif") &&
-                        /^https?:\/\//i.test(updated.content)
-                          ? updated.content
-                          : null)),
+                    // last_message_media_url: updated.is_deleted_for_everyone
+                    //   ? null
+                    //   : (updated.sticker_url ??
+                    //     ((updated.message_type === "sticker" ||
+                    //       updated.message_type === "gif") &&
+                    //     /^https?:\/\//i.test(updated.content)
+                    //       ? updated.content
+                    //       : null)),
                   };
                 });
               },
