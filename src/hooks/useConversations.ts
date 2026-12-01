@@ -60,9 +60,13 @@ export function useConversations(userId: string) {
 
       if (membersError) throw membersError;
 
-      const allMemberIds = [
-        ...new Set((allMembers || []).map((member) => member.user_id)),
-      ];
+      const profileIds = new Set(
+        (allMembers || []).map((member) => member.user_id),
+      );
+      summaries.forEach((summary) => {
+        if (summary.created_by) profileIds.add(summary.created_by);
+      });
+      const allMemberIds = [...profileIds];
 
       // 3. Fetch member profiles.
       const { data: profiles, error: profilesError } = allMemberIds.length
@@ -111,6 +115,9 @@ export function useConversations(userId: string) {
         const groupAvatarUrl = conv.is_group
           ? (avatarUrlsByConversation.get(conv.conversation_id) ?? null)
           : null;
+        const groupCreator = conv.created_by
+          ? profilesById.get(conv.created_by)
+          : undefined;
 
         // Groups use only their own avatar; private chats use the other user's profile.
         const avatar = conv.is_group
@@ -148,6 +155,11 @@ export function useConversations(userId: string) {
           last_message_id: conv.last_message_id,
           name,
           avatar,
+          created_by: conv.created_by ?? null,
+          created_at: conv.created_at ?? null,
+          group_creator_name: conv.is_group
+            ? groupCreator?.full_name || groupCreator?.username || null
+            : null,
 
           is_group: conv.is_group,
 

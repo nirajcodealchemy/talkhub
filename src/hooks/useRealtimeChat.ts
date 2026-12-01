@@ -3,7 +3,7 @@
 import { createClient } from "@/src/lib";
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { ChatConversation } from "../types";
+import type { ChatConversation, ChatMessage } from "../types";
 import {
   applyMessageReactionChange,
   type MessageReactionData,
@@ -30,7 +30,57 @@ export function useRealtimeMessages(
           table: "messages",
           filter: `conversation_id=eq.${conversationId}`,
         },
-        () => {
+        (payload) => {
+          if (payload.eventType === "INSERT") {
+            const row = payload.new as Record<string, unknown>;
+
+            if (
+              typeof row.id === "string" &&
+              typeof row.sender_id === "string" &&
+              row.sender_id !== currentUserId
+            ) {
+              const incomingMessage = {
+                ...row,
+                id: row.id,
+                conversation_id: conversationId,
+                sender_id: row.sender_id,
+                content: typeof row.content === "string" ? row.content : "",
+                attachment_url: null,
+                sender_profile: null,
+                reply_to_message: null,
+                deleted_for_me: false,
+              } as ChatMessage;
+
+              // Insert the Realtime row into the active message cache before
+              // refetching. MessageList can update its unread indicator from
+              // this event immediately, while the refetch fills in profiles
+              // and signed attachment URLs.
+              queryClient.setQueryData<{
+                pages: ChatMessage[][];
+                pageParams: unknown[];
+              }>(["messages", conversationId], (current) => {
+                if (
+                  current?.pages.some((page) =>
+                    page.some((message) => message.id === incomingMessage.id),
+                  )
+                ) {
+                  return current;
+                }
+
+                if (!current?.pages.length) {
+                  return { pages: [[incomingMessage]], pageParams: [null] };
+                }
+
+                return {
+                  ...current,
+                  pages: current.pages.map((page, index) =>
+                    index === 0 ? [...page, incomingMessage] : page,
+                  ),
+                };
+              });
+            }
+          }
+
           void queryClient.invalidateQueries({
             queryKey: ["messages", conversationId],
             exact: true,

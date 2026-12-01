@@ -215,6 +215,8 @@
       },
       "GroupInfoPanel": {
         "you": "(You)",
+        "groupCreatedBy": "Created by {name} • {date}",
+        "unknownCreator": "Unknown user",
         "admin": "Admin",
         "unban": "Unban",
         "owner": "Owner",

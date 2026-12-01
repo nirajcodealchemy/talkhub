@@ -44,6 +44,9 @@ export type ChatConversation = {
   id: string;
   name: string;
   avatar: string;
+  created_by?: string | null;
+  created_at?: string | null;
+  group_creator_name?: string | null;
   online: boolean;
   is_group?: boolean;
   last_message: string;
@@ -128,6 +131,7 @@ export type ChatSideBarProps = {
 export type ChatWindowProps = {
   onBack?: () => void;
   currentUserId: string;
+  onAtLatestChange: (isAtLatest: boolean) => void;
   onLoadOlder: () => void;
   isLoadingOlder: boolean;
   isLoadingMessages: boolean;
@@ -213,6 +217,7 @@ export type MessageListProps = {
   hasMoreMessages: boolean;
   isLoadingMessages?: boolean;
   isOtherUserTyping?: boolean;
+  onAtLatestChange?: (isAtLatest: boolean) => void;
   onReply: (message: ChatMessage) => void;
   onForward: (message: ChatMessage) => void;
   onEditMessage: (message: ChatMessage) => void;
@@ -262,6 +267,7 @@ export type ConversationSummary = {
   is_group: boolean;
   title: string | null;
   conversation_id: string;
+  created_by?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
   avatar_url: string | null;

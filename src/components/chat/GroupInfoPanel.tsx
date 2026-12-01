@@ -2,7 +2,7 @@
 
 import Avatar from "../common/Avatar";
 import { createClient } from "@/src/lib";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ChatConversation } from "@/src/types/chat";
@@ -48,6 +48,18 @@ export default function GroupInfoPanel({
   const queryClient = useQueryClient();
 
   const t = useTranslations("screen.chat.GroupInfoPanel");
+  const locale = useLocale();
+  const creationDate = conversation.created_at
+    ? new Date(conversation.created_at)
+    : null;
+  const formattedCreationDate =
+    creationDate && !Number.isNaN(creationDate.getTime())
+      ? creationDate.toLocaleDateString(locale, {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        })
+      : null;
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -324,6 +336,15 @@ export default function GroupInfoPanel({
         <h3 className="mt-3 text-base font-semibold text-foreground">
           {conversation.name}
         </h3>
+
+        {formattedCreationDate && (
+          <p className="mt-1 max-w-full truncate text-xs text-muted-foreground">
+            {t("groupCreatedBy", {
+              name: conversation.group_creator_name || t("unknownCreator"),
+              date: formattedCreationDate,
+            })}
+          </p>
+        )}
 
         <p className="mt-1 text-xs text-muted-foreground">
           {members.filter((member) => !member.is_banned).length} Members

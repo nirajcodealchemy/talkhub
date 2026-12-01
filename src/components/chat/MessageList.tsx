@@ -49,6 +49,7 @@ export default function MessageList({
   isLoadingOlder,
   hasMoreMessages,
   isOtherUserTyping,
+  onAtLatestChange,
 }: MessageListProps) {
   const initialScrollDone = useRef(false);
 
@@ -142,6 +143,7 @@ export default function MessageList({
       scrollToBottom();
 
       shouldStickToBottomRef.current = true;
+      onAtLatestChange?.(true);
       previousMessageIdsRef.current = currentMessageIds;
       previousLastMessageId.current = latestMessage.id;
 
@@ -149,22 +151,42 @@ export default function MessageList({
       return;
     }
 
-    // Preserve position when older messages are loaded.
-    if (previousHeightRef.current !== null) {
-      const previousHeight = previousHeightRef.current;
-
-      container.scrollTop += container.scrollHeight - previousHeight;
-
-      previousHeightRef.current = null;
-      previousMessageIdsRef.current = currentMessageIds;
-
-      return;
-    }
-
-    // Find messages that were added since the previous render.
     const newMessages = messages.filter(
       (message) => !previousMessageIdsRef.current.has(message.id),
     );
+
+    // Preserve position when older messages are loaded. If a new message
+    // arrived during that fetch, count it separately from the older page rows.
+    if (previousHeightRef.current !== null) {
+      const previousHeight = previousHeightRef.current;
+      const previousLastMessage = messages.find(
+        (message) => message.id === previousLastMessageId.current,
+      );
+      const previousLastMessageTime = previousLastMessage
+        ? new Date(previousLastMessage.created_at).getTime()
+        : null;
+      const arrivingMessages = newMessages.filter(
+        (message) =>
+          message.sender_id !== currentUserId &&
+          (previousLastMessageTime === null ||
+            new Date(message.created_at).getTime() > previousLastMessageTime),
+      );
+
+      container.scrollTop += container.scrollHeight - previousHeight;
+
+      if (!shouldStickToBottomRef.current && arrivingMessages.length > 0) {
+        if (!firstUnreadMessageIdRef.current) {
+          firstUnreadMessageIdRef.current = arrivingMessages[0].id;
+        }
+        setNewMessageCount((count) => count + arrivingMessages.length);
+      }
+
+      previousHeightRef.current = null;
+      previousMessageIdsRef.current = currentMessageIds;
+      previousLastMessageId.current = latestMessage.id;
+
+      return;
+    }
 
     if (newMessages.length > 0) {
       const isLatestMessageMine = latestMessage.sender_id === currentUserId;
@@ -197,7 +219,7 @@ export default function MessageList({
 
     previousMessageIdsRef.current = currentMessageIds;
     previousLastMessageId.current = latestMessage.id;
-  }, [messages, currentUserId]);
+  }, [messages, currentUserId, onAtLatestChange]);
 
   // Detect changes in content height, including asynchronously loaded images.
   useEffect(() => {
@@ -226,8 +248,10 @@ export default function MessageList({
     const distanceFromBottom =
       container.scrollHeight - container.scrollTop - container.clientHeight;
 
-    shouldStickToBottomRef.current = distanceFromBottom <= 150;
-    setShowScrollToLatest(distanceFromBottom > 150);
+    const isAtLatest = distanceFromBottom <= 150;
+    shouldStickToBottomRef.current = isAtLatest;
+    setShowScrollToLatest(!isAtLatest);
+    onAtLatestChange?.(isAtLatest);
 
     // Check whether the first unread message is visible.
     const unreadId = firstUnreadMessageIdRef.current;

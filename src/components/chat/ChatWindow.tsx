@@ -16,6 +16,7 @@ import { AICacheData, ChatMessage, ChatWindowProps } from "@/src/types";
 export default function ChatWindow({
   onSend,
   onBack,
+  onAtLatestChange,
   replyTo,
   onReply,
   onForward,
@@ -257,6 +258,7 @@ export default function ChatWindow({
           onEditMessage={handleEditRequest}
           isGroup={!!conversation.is_group}
           isOtherUserTyping={isOtherUserTyping}
+          onAtLatestChange={onAtLatestChange}
         />
 
         {/* AI Result Panel */}

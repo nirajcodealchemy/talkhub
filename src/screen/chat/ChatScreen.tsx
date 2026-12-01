@@ -47,6 +47,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
     useForwardMessage();
 
   const [selectedId, setSelectedId] = useState<string>("");
+  const [isViewingLatest, setIsViewingLatest] = useState(false);
 
   const previousUserId = useRef(currentUserId);
   const readRequestsRef = useRef(new Set<string>());
@@ -60,6 +61,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
 
     // Reset the selected conversation when the account changes.
     setSelectedId("");
+    setIsViewingLatest(false);
 
     // Remove the previous user's conversation cache.
     if (previousUser) {
@@ -191,11 +193,12 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
     [currentUserId, queryClient, supabase],
   );
 
-  // Mark unread messages as soon as a conversation opens, without waiting for
-  // its message request to complete. Re-run when live messages add unread rows.
+  // Mark messages read only while the latest messages are in view. A live
+  // insert while the user reads older messages must remain unread.
   useEffect(() => {
+    if (!isViewingLatest) return;
     void markConversationRead(selectedId);
-  }, [selectedId, dbMessages, markConversationRead]);
+  }, [selectedId, dbMessages, isViewingLatest, markConversationRead]);
 
   // SELECTED CONVERSATION DATA
 
@@ -216,6 +219,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
     if (id === selectedId) return;
 
     failedReadRequestsRef.current.delete(id);
+    setIsViewingLatest(false);
     setSelectedId(id);
   }
 
@@ -230,6 +234,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
       await refetchConversations();
 
       failedReadRequestsRef.current.delete(conversationId);
+      setIsViewingLatest(false);
       setSelectedId(conversationId);
     } catch (error) {
       console.error("Failed to start conversation:", error);
@@ -357,6 +362,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
       >
         {conversationWithMessages ? (
           <ChatWindow
+            onAtLatestChange={setIsViewingLatest}
             replyTo={replyTo}
             onReply={handleReply}
             onSend={handleSendFromInput}
@@ -364,7 +370,10 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
             onAttachment={handleAttachment}
             hasMoreMessages={!!hasNextPage}
             isLoadingMessages={isMessagesLoading}
-            onBack={() => setSelectedId("")}
+            onBack={() => {
+              setIsViewingLatest(false);
+              setSelectedId("");
+            }}
             onAttachments={handleAttachments}
             onLoadOlder={() => fetchNextPage()}
             isLoadingOlder={isFetchingNextPage}
