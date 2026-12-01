@@ -51,6 +51,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   const previousUserId = useRef(currentUserId);
   const readRequestsRef = useRef(new Set<string>());
   const failedReadRequestsRef = useRef(new Set<string>());
+  const messageInputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (previousUserId.current === currentUserId) return;
@@ -307,6 +308,10 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   // UI
   const handleReply = (message: ChatMessage | null) => {
     setReplyTo(message);
+
+    requestAnimationFrame(() => {
+      messageInputRef.current?.focus();
+    });
   };
 
   const handleForwardMessage = async (

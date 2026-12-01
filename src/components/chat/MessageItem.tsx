@@ -244,7 +244,7 @@ export default function MessageItem({
                       .getElementById(`message-${message.reply_to_message!.id}`)
                       ?.scrollIntoView({ behavior: "smooth", block: "center" });
                   }}
-                  className={`mb-2 flex w-full items-center gap-2 overflow-hidden rounded-md border-l-4 px-3 py-2 text-left ${
+                  className={`mb-2 flex w-full cursor-pointer items-center gap-2 overflow-hidden rounded-md border-l-4 px-3 py-2 text-left ${
                     isMine
                       ? "border-white/70 bg-chart-0"
                       : "border-chart-4 bg-background/70"
@@ -328,9 +328,7 @@ export default function MessageItem({
                   {stickerMediaUrl ? (
                     <Image
                       src={stickerMediaUrl}
-                      alt={
-                        message.message_type === "gif" ? "GIF" : "Sticker"
-                      }
+                      alt={message.message_type === "gif" ? "GIF" : "Sticker"}
                       width={220}
                       height={220}
                       unoptimized

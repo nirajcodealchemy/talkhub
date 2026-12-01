@@ -98,6 +98,17 @@ export default function MessageInput({
     setSuggestionsDismissed(false);
   }, [conversationId]);
 
+  // Focus the message input when a message is selected for reply.
+  useEffect(() => {
+    if (!replyTo) return;
+
+    const frame = requestAnimationFrame(() => {
+      textareaRef.current?.focus({ preventScroll: true });
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [replyTo]);
+
   useEffect(() => {
     if (!suggestedReply) return;
 
@@ -259,10 +270,7 @@ export default function MessageInput({
     }
   };
 
-  const handleStickerSelect = (
-    stickerUrl: string,
-    type: "sticker" | "gif",
-  ) => {
+  const handleStickerSelect = (stickerUrl: string, type: "sticker" | "gif") => {
     if (!stickerUrl) return;
     setSelectedSticker(stickerUrl);
     setSelectedStickerType(type);
