@@ -215,22 +215,21 @@
       },
       "GroupInfoPanel": {
         "you": "(You)",
-        "leave": "Leave",
         "admin": "Admin",
         "unban": "Unban",
+        "owner": "Owner",
         "cancel": "Cancel",
+        "leave": "Leave Group",
         "groupInfo": "Group Info",
         "banMember": "Ban Member",
         "makeAdmin": "Make admin",
-        "demoteToMember": "Demote to member",
-        "demoteAdminTitle": "Demote admin?",
-        "demoteAdminDescription": "Change {name}'s role to member? Another active admin must remain in the group.",
-        "owner": "Owner",
         "addMembers": "Add Members",
         "viewMembers": "View Members",
         "unbanMember": "Unban Member",
         "bannedMembers": "Banned Members",
         "deleteAndExit": "Delete and Exit",
+        "demoteAdminTitle": "Demote admin?",
+        "demoteToMember": "Demote to member",
         "memberActions": "Actions for {name}",
         "noMembersFound": "No members found.",
         "changeGroupAvatar": "Change group avatar",
@@ -238,13 +237,15 @@
         "noBannedMembersFound": "No banned members found.",
         "loadingBannedMembers": "Loading banned members...",
         "failedToLoadBannedMembers.": "Failed to load banned members.",
-        "onlyGroupAdminsCanViewBannedMembers": "Only group admins can view banned members"
+        "onlyGroupAdminsCanViewBannedMembers": "Only group admins can view banned members",
+        "demoteAdminDescription": "Change {name}'s role to member? Another active admin must remain in the group."
       }
     },
     "MessageList": {
       "today": "Today",
       "yesterday": "Yesterday",
       "scrollToNewMessages": "Scroll to {count} new messages",
+      "scrollToLatestMessages": "Scroll to latest messages",
       "emptyMessage": "No messages yet. Send a message to start the conversation!"
     },
     "UserListItem": {

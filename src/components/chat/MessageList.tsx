@@ -63,6 +63,7 @@ export default function MessageList({
   const previousMessageIdsRef = useRef<Set<string>>(new Set());
 
   const [newMessageCount, setNewMessageCount] = useState(0);
+  const [showScrollToLatest, setShowScrollToLatest] = useState(false);
 
   const t = useTranslations("screen.MessageList");
   // Combine image rows belonging to the same group.
@@ -172,12 +173,11 @@ export default function MessageList({
         (message) => message.sender_id !== currentUserId,
       );
 
-      // Sender's own message: always scroll to bottom.
-      if (isLatestMessageMine) {
+      // Follow a newly sent message only when the reader was already at bottom.
+      if (isLatestMessageMine && shouldStickToBottomRef.current) {
         scrollToBottom("smooth");
 
         shouldStickToBottomRef.current = true;
-        // eslint-disable-next-line react-hooks/set-state-in-effect
         setNewMessageCount(0);
         firstUnreadMessageIdRef.current = null;
       }
@@ -227,6 +227,7 @@ export default function MessageList({
       container.scrollHeight - container.scrollTop - container.clientHeight;
 
     shouldStickToBottomRef.current = distanceFromBottom <= 150;
+    setShowScrollToLatest(distanceFromBottom > 150);
 
     // Check whether the first unread message is visible.
     const unreadId = firstUnreadMessageIdRef.current;
@@ -257,6 +258,14 @@ export default function MessageList({
     }
   }
 
+  function handleScrollToLatest() {
+    scrollToBottom("smooth");
+    shouldStickToBottomRef.current = true;
+    setShowScrollToLatest(false);
+    setNewMessageCount(0);
+    firstUnreadMessageIdRef.current = null;
+  }
+
   function handleScrollToUnread() {
     const messageId = firstUnreadMessageIdRef.current;
 
@@ -284,97 +293,113 @@ export default function MessageList({
   }
 
   return (
-    <div
-      ref={scrollRef}
-      onScroll={handleScroll}
-      className="min-h-0 flex-1 overflow-y-clip chat-scrollbar bg-muted px-5 py-5 sm:px-3"
-    >
+    <div className="relative min-h-0 flex-1">
       <div
-        ref={contentRef}
-        className="mx-auto flex min-h-full flex-col justify-end gap-5"
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="h-full min-h-0 overflow-y-clip chat-scrollbar bg-muted px-5 py-5 sm:px-3"
       >
-        {isLoadingOlder && (
-          <div className="flex justify-center py-2">
-            <Loader2 className="animate-spin text-chart-4" size={22} />
-          </div>
-        )}
-
-        {messages.length === 0 && isLoadingMessages ? (
-          <div className="flex flex-1 items-center justify-center">
-            <Loader2 className="animate-spin text-chart-4" size={24} />
-          </div>
-        ) : messages.length === 0 ? (
-          <div className="flex flex-1 items-center justify-center text-center">
-            <span className="rounded-full bg-grey-100 px-4 py-1.5 text-xs text-muted-foreground">
-              No messages yet. Send a message to start the conversation!
-            </span>
-          </div>
-        ) : (
-          <>
-            {renderedMessages.map((item, index) => {
-              const currentDateKey = getDateKey(item.message.created_at);
-
-              const previousDateKey =
-                index > 0
-                  ? getDateKey(renderedMessages[index - 1].message.created_at)
-                  : null;
-
-              const showDateSeparator = currentDateKey !== previousDateKey;
-              return (
-                <div
-                  key={item.key}
-                  id={`message-${item.message.id}`}
-                  className="flex flex-col gap-5"
-                >
-                  {showDateSeparator && (
-                    <div className="flex justify-center pb-1">
-                      <span className="rounded-md border border-border bg-background px-3 py-1 text-[12px] text-foreground shadow-xs">
-                        {getDateLabel(item.message.created_at, t)}
-                      </span>
-                    </div>
-                  )}
-
-                  <MessageItem
-                    key={item.key}
-                    message={item.message}
-                    currentUserId={currentUserId}
-                    groupMessages={item.groupMessages}
-                    isMine={item.message.sender_id === currentUserId}
-                    isGroup={isGroup}
-                    onEditRequest={onEditMessage}
-                    onReply={onReply}
-                    onForward={onForward}
-                  />
-                </div>
-              );
-            })}
-          </>
-        )}
-
-        {/* Other user's typing indicator */}
-        {isOtherUserTyping && (
-          <div className="flex justify-start px-2">
-            <div className="flex items-center gap-1 rounded-full bg-conversation-item-bg px-4 py-3">
-              <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.3s]" />
-              <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.15s]" />
-              <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground" />
+        <div
+          ref={contentRef}
+          className="mx-auto flex min-h-full flex-col justify-end gap-5"
+        >
+          {isLoadingOlder && (
+            <div className="flex justify-center py-2">
+              <Loader2 className="animate-spin text-chart-4" size={22} />
             </div>
-          </div>
-        )}
+          )}
 
-        <div ref={bottomRef} />
+          {messages.length === 0 && isLoadingMessages ? (
+            <div className="flex flex-1 items-center justify-center">
+              <Loader2 className="animate-spin text-chart-4" size={24} />
+            </div>
+          ) : messages.length === 0 ? (
+            <div className="flex flex-1 items-center justify-center text-center">
+              <span className="rounded-full bg-grey-100 px-4 py-1.5 text-xs text-muted-foreground">
+                No messages yet. Send a message to start the conversation!
+              </span>
+            </div>
+          ) : (
+            <>
+              {renderedMessages.map((item, index) => {
+                const currentDateKey = getDateKey(item.message.created_at);
+
+                const previousDateKey =
+                  index > 0
+                    ? getDateKey(renderedMessages[index - 1].message.created_at)
+                    : null;
+
+                const showDateSeparator = currentDateKey !== previousDateKey;
+                return (
+                  <div
+                    key={item.key}
+                    id={`message-${item.message.id}`}
+                    className="flex flex-col gap-5"
+                  >
+                    {showDateSeparator && (
+                      <div className="flex justify-center pb-1">
+                        <span className="rounded-md border border-border bg-background px-3 py-1 text-[12px] text-foreground shadow-xs">
+                          {getDateLabel(item.message.created_at, t)}
+                        </span>
+                      </div>
+                    )}
+
+                    <MessageItem
+                      key={item.key}
+                      message={item.message}
+                      currentUserId={currentUserId}
+                      groupMessages={item.groupMessages}
+                      isMine={item.message.sender_id === currentUserId}
+                      isGroup={isGroup}
+                      onEditRequest={onEditMessage}
+                      onReply={onReply}
+                      onForward={onForward}
+                    />
+                  </div>
+                );
+              })}
+            </>
+          )}
+
+          {/* Other user's typing indicator */}
+          {isOtherUserTyping && (
+            <div className="flex justify-start px-2">
+              <div className="flex items-center gap-1 rounded-full bg-conversation-item-bg px-4 py-3">
+                <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.3s]" />
+                <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.15s]" />
+                <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground" />
+              </div>
+            </div>
+          )}
+
+          <div ref={bottomRef} />
+        </div>
       </div>
-      {newMessageCount > 0 && (
+      {(newMessageCount > 0 || showScrollToLatest) && (
         <button
           type="button"
-          onClick={handleScrollToUnread}
-          className="absolute cursor-pointer bottom-30 right-8 z-20 flex h-11 items-center gap-2 rounded-full border border-border bg-background px-4 text-sm font-semibold text-foreground shadow-lg transition-colors hover:bg-accent"
-          aria-label={`Scroll to ${newMessageCount} new messages`}
+          onClick={() => {
+            handleScrollToUnread();
+            handleScrollToLatest();
+          }}
+          className="absolute bottom-0 right-4 z-20 flex h-11 cursor-pointer items-center gap-2 rounded-full border border-border bg-background px-4 text-sm font-semibold text-foreground shadow-lg transition-colors hover:bg-accent sm:right-6"
+          aria-label={t("scrollToNewMessages", { count: newMessageCount })}
         >
           <ArrowDown size={18} />
-          <span>{newMessageCount}</span>
+          {newMessageCount > 0 ? <span>{newMessageCount}</span> : ""}
         </button>
       )}
+      {/* {showScrollToLatest && (
+        <button
+          type="button"
+          onClick={handleScrollToLatest}
+          className="absolute bottom-4 right-4 z-20 flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-border bg-background text-foreground shadow-lg transition-colors hover:bg-accent sm:right-6"
+          aria-label={t("scrollToLatestMessages")}
+          title={t("scrollToLatestMessages")}
+        >
+          <ArrowDown size={20} />
+        </button>
+      )} */}
     </div>
   );
 }

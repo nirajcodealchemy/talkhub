@@ -535,7 +535,10 @@ export default function GroupInfoPanel({
                                     disabled={isActionPending}
                                     onClick={() => {
                                       setActiveActionMenuId(null);
-                                      setSelectedMember({ id: member.id, name });
+                                      setSelectedMember({
+                                        id: member.id,
+                                        name,
+                                      });
                                       setActionError("");
                                       setConfirmAction("ban");
                                     }}
@@ -562,8 +565,7 @@ export default function GroupInfoPanel({
                             </div>
                           )}
                         </div>
-                      )
-                    }
+                      )}
                   </div>
                 );
               })}
@@ -635,23 +637,6 @@ export default function GroupInfoPanel({
           <p className="py-8 text-center text-sm text-muted-foreground">
             {t("noBannedMembersFound")}
           </p>
-        )}
-
-        {activeTab === "members" ? (
-          <button
-            type="button"
-            onClick={() => {
-              setActionError("");
-              setConfirmAction("leave");
-            }}
-            disabled={isActionPending}
-            className="flex w-full items-center cursor-pointer gap-3 rounded-lg px-3 py-2.5 text-sm text-destructive hover:bg-destructive/10 disabled:opacity-50"
-          >
-            <LogOut className="size-4" />
-            {t("leave")}
-          </button>
-        ) : (
-          ""
         )}
       </div>
       {/* Confirmation modal */}
@@ -745,6 +730,20 @@ export default function GroupInfoPanel({
           </div>
         </div>
       )}
+      {activeTab === "members" ? (
+        <button
+          type="button"
+          onClick={() => {
+            setActionError("");
+            setConfirmAction("leave");
+          }}
+          disabled={isActionPending}
+          className="w-full flex items-center cursor-pointer gap-3 rounded-lg px-5.5 py-2.5 text-sm text-destructive hover:bg-destructive/10 disabled:opacity-50"
+        >
+          <LogOut className="size-4" />
+          {t("leave")}
+        </button>
+      ) : null}
       <ConfirmationModal
         isOpen={confirmAction === "demote"}
         title={t("demoteAdminTitle")}
