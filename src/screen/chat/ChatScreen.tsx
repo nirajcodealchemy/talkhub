@@ -24,6 +24,9 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   const [messageToForward, setMessageToForward] = useState<ChatMessage | null>(
     null,
   );
+  const [groupMessagesToForward, setGroupMessagesToForward] = useState<
+    ChatMessage[] | null
+  >(null);
 
   const t = useTranslations("screen.chat.ChatScreen");
   const queryClient = useQueryClient();
@@ -351,6 +354,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
       await forwardMessage({
         targetConversationIds,
         originalMessage: message,
+        originalMessages: groupMessagesToForward ?? [message],
       });
 
       if (targetConversationIds.length === 1) {
@@ -358,6 +362,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
       }
 
       setMessageToForward(null);
+      setGroupMessagesToForward(null);
     } catch (error) {
       console.error("Message forwarding failed:", error);
     }
@@ -405,7 +410,10 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
             isLoadingOlder={isFetchingNextPage}
             conversation={conversationWithMessages}
             onTypingMembersChange={handleTypingMembersChange}
-            onForward={(message) => setMessageToForward(message)}
+            onForward={(message, groupMessages) => {
+              setMessageToForward(message);
+              setGroupMessagesToForward(groupMessages ?? null);
+            }}
           />
         ) : (
           <div className="hidden flex-1 flex-col items-center justify-center bg-muted px-6 text-center md:flex">
@@ -428,7 +436,10 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
         conversations={conversations}
         currentConversationId={selectedId}
         isForwarding={isForwarding}
-        onClose={() => setMessageToForward(null)}
+        onClose={() => {
+          setMessageToForward(null);
+          setGroupMessagesToForward(null);
+        }}
         onForward={handleForwardMessage}
       />
     </ChatLayout>

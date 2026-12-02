@@ -30,6 +30,7 @@ type Props = {
   quickReactions: string[];
   onReact: (emoji: string) => void;
   onDownloadGroup: () => Promise<void>;
+  onDownloadGroupAs: () => Promise<void>;
 };
 
 export default function MessageContextMenu({
@@ -42,6 +43,7 @@ export default function MessageContextMenu({
   isImageGroup,
   quickReactions,
   onDownloadGroup,
+  onDownloadGroupAs,
   onReact,
 }: Props) {
   const [isOpen, setIsOpen] = useState(false);
@@ -65,7 +67,7 @@ export default function MessageContextMenu({
 
   const isDeleted = message.is_deleted_for_everyone || message.deleted_for_me;
   const canDownloadAttachment =
-    !!message.attachment_url &&
+    (isImageGroup || !!message.attachment_url) &&
     ["image", "file", "video", "audio"].includes(message.message_type ?? "");
 
   const t = useTranslations("screen.chat.MessageItem");
@@ -209,6 +211,25 @@ export default function MessageContextMenu({
 
     try {
       await onDownloadGroup();
+    } finally {
+      setIsDownloading(false);
+    }
+  };
+
+  const handleGroupDownloadAs = async () => {
+    if (isDownloading) return;
+
+    setIsOpen(false);
+    setIsDownloading(true);
+    setDownloadFailed(false);
+
+    try {
+      await onDownloadGroupAs();
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      console.error("Image group save failed:", error);
+      setDownloadFailed(true);
+      window.setTimeout(() => setDownloadFailed(false), 3000);
     } finally {
       setIsDownloading(false);
     }
@@ -408,7 +429,11 @@ export default function MessageContextMenu({
                   <button
                     type="button"
                     disabled={isDownloading}
-                    onClick={() => void handleAttachmentDownload(true)}
+                    onClick={() =>
+                      isImageGroup
+                        ? void handleGroupDownloadAs()
+                        : void handleAttachmentDownload(true)
+                    }
                     className="flex w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-accent disabled:cursor-wait disabled:opacity-50"
                   >
                     <Download size={16} />

@@ -6,7 +6,7 @@ type WritableFile = {
   abort: () => Promise<void>;
 };
 
-type SaveFileHandle = {
+export type SaveFileHandle = {
   createWritable: () => Promise<WritableFile>;
 };
 
@@ -38,6 +38,37 @@ export function downloadBlob(blob: Blob, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
 }
 
+export function requestSaveFileHandle(filename: string) {
+  const pickerWindow = window as SaveFilePickerWindow;
+  if (!pickerWindow.showSaveFilePicker) return null;
+
+  return pickerWindow.showSaveFilePicker({
+    suggestedName: safeFilename(filename),
+  });
+}
+
+export async function saveBlobAs(
+  blob: Blob,
+  filename: string,
+  fileHandlePromise: Promise<SaveFileHandle> | null,
+) {
+  if (!fileHandlePromise) {
+    downloadBlob(blob, filename);
+    return;
+  }
+
+  const fileHandle = await fileHandlePromise;
+  const writable = await fileHandle.createWritable();
+
+  try {
+    await writable.write(blob);
+    await writable.close();
+  } catch (error) {
+    await writable.abort().catch(() => undefined);
+    throw error;
+  }
+}
+
 export async function refreshAttachmentUrl(attachmentPath: string) {
   const supabase = createClient();
   const { data, error } = await supabase.storage
@@ -57,28 +88,16 @@ export async function downloadAttachment(url: string, filename: string) {
 }
 
 export async function downloadAttachmentAs(url: string, filename: string) {
-  const pickerWindow = window as SaveFilePickerWindow;
+  const fileHandlePromise = requestSaveFileHandle(filename);
 
-  if (!pickerWindow.showSaveFilePicker) {
+  if (!fileHandlePromise) {
     await downloadAttachment(url, filename);
     return;
   }
 
   // Open the picker before any network await so the browser retains the click
   // gesture required by the File System Access API.
-  const fileHandlePromise = pickerWindow.showSaveFilePicker({
-    suggestedName: safeFilename(filename),
-  });
-  const fileHandle = await fileHandlePromise;
   const blob = await fetchAttachmentBlob(url);
-  const writable = await fileHandle.createWritable();
-
-  try {
-    await writable.write(blob);
-    await writable.close();
-  } catch (error) {
-    await writable.abort().catch(() => undefined);
-    throw error;
-  }
+  await saveBlobAs(blob, filename, fileHandlePromise);
 }
 

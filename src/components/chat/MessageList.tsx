@@ -3,7 +3,7 @@
 import MessageItem from "./MessageItem";
 import { useTranslations } from "next-intl";
 import { ArrowDown, Loader2 } from "lucide-react";
-import { MessageListProps, RenderMessage } from "@/src/types";
+import { GroupMember, MessageListProps, RenderMessage } from "@/src/types";
 import { useLayoutEffect, useMemo, useRef, useEffect, useState } from "react";
 
 function getDateKey(dateString: string) {
@@ -39,6 +39,7 @@ function getDateLabel(
 
 export default function MessageList({
   isGroup,
+  groupMembers = [],
   onReply,
   messages,
   isLoadingMessages = false,
@@ -57,8 +58,11 @@ export default function MessageList({
   const scrollRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const previousHeightRef = useRef<number | null>(null);
   const previousLastMessageId = useRef<string | null>(null);
+  const scrollAnchorRef = useRef<{
+    messageId: string;
+    offsetTop: number;
+  } | null>(null);
   // Keep track of whether the user is viewing the latest messages.
   const shouldStickToBottomRef = useRef(true);
   const firstUnreadMessageIdRef = useRef<string | null>(null);
@@ -204,14 +208,39 @@ export default function MessageList({
     const newMessages = messages.filter(
       (message) => !previousMessageIdsRef.current.has(message.id),
     );
+    const previousLastMessage = messages.find(
+      (message) => message.id === previousLastMessageId.current,
+    );
+    const newOwnMessages = newMessages.filter(
+      (message) =>
+        message.sender_id === currentUserId &&
+        !message.id.startsWith("temp-") &&
+        (!previousLastMessage ||
+          message.created_at > previousLastMessage.created_at),
+    );
 
-    // Preserve position when older messages are loaded. If a new message
-    // arrived during that fetch, count it separately from the older page rows.
-    if (previousHeightRef.current !== null) {
-      const previousHeight = previousHeightRef.current;
-      const previousLastMessage = messages.find(
-        (message) => message.id === previousLastMessageId.current,
+    // Keep the same rendered message at the same viewport position while an
+    // older page is prepended. A message anchor is stable across image loads
+    // and other content reflows, unlike compensating by total scroll height.
+    if (scrollAnchorRef.current) {
+      const anchor = scrollAnchorRef.current;
+      const anchorElement = document.getElementById(
+        `message-${anchor.messageId}`,
       );
+
+      if (newOwnMessages.length > 0) {
+        scrollToBottom("smooth");
+        shouldStickToBottomRef.current = true;
+        setNewMessageCount(0);
+        firstUnreadMessageIdRef.current = null;
+        scrollAnchorRef.current = null;
+      } else if (anchorElement) {
+        const containerRect = container.getBoundingClientRect();
+        const anchorRect = anchorElement.getBoundingClientRect();
+        container.scrollTop +=
+          anchorRect.top - containerRect.top - anchor.offsetTop;
+      }
+
       const previousLastMessageTime = previousLastMessage
         ? new Date(previousLastMessage.created_at).getTime()
         : null;
@@ -222,8 +251,6 @@ export default function MessageList({
             new Date(message.created_at).getTime() > previousLastMessageTime),
       );
 
-      container.scrollTop += container.scrollHeight - previousHeight;
-
       if (!shouldStickToBottomRef.current && arrivingMessages.length > 0) {
         if (!firstUnreadMessageIdRef.current) {
           firstUnreadMessageIdRef.current = arrivingMessages[0].id;
@@ -231,7 +258,7 @@ export default function MessageList({
         setNewMessageCount((count) => count + arrivingMessages.length);
       }
 
-      previousHeightRef.current = null;
+      if (!isLoadingOlder) scrollAnchorRef.current = null;
       previousMessageIdsRef.current = currentMessageIds;
       previousLastMessageId.current = latestMessage.id;
 
@@ -239,14 +266,12 @@ export default function MessageList({
     }
 
     if (newMessages.length > 0) {
-      const isLatestMessageMine = latestMessage.sender_id === currentUserId;
-
       const incomingMessages = newMessages.filter(
         (message) => message.sender_id !== currentUserId,
       );
 
-      // Follow a newly sent message only when the reader was already at bottom.
-      if (isLatestMessageMine && shouldStickToBottomRef.current) {
+      // A successful local send always brings the sender to the new message.
+      if (newOwnMessages.length > 0) {
         scrollToBottom("smooth");
 
         shouldStickToBottomRef.current = true;
@@ -269,7 +294,7 @@ export default function MessageList({
 
     previousMessageIdsRef.current = currentMessageIds;
     previousLastMessageId.current = latestMessage.id;
-  }, [messages, currentUserId, onAtLatestChange]);
+  }, [messages, currentUserId, isLoadingOlder, onAtLatestChange]);
 
   // Detect changes in content height, including asynchronously loaded images.
   useEffect(() => {
@@ -326,8 +351,26 @@ export default function MessageList({
 
     if (isLoadingOlder || !hasMoreMessages) return;
 
-    if (container.scrollTop <= 80) {
-      previousHeightRef.current = container.scrollHeight;
+    if (
+      container.scrollTop <= 80 &&
+      !scrollAnchorRef.current
+    ) {
+      const containerRect = container.getBoundingClientRect();
+      const visibleMessage = Array.from(
+        container.querySelectorAll<HTMLElement>('[id^="message-"]'),
+      ).find((element) => {
+        const rect = element.getBoundingClientRect();
+        return rect.bottom > containerRect.top;
+      });
+
+      if (visibleMessage) {
+        scrollAnchorRef.current = {
+          messageId: visibleMessage.id.slice("message-".length),
+          offsetTop:
+            visibleMessage.getBoundingClientRect().top - containerRect.top,
+        };
+      }
+
       onLoadOlder();
     }
   }
@@ -420,7 +463,16 @@ export default function MessageList({
 
                     <MessageItem
                       key={item.key}
-                      message={item.message}
+                      message={{
+                        ...item.message,
+                        sender_profile:
+                          item.message.sender_profile ??
+                          groupMembers.find(
+                            (member: GroupMember) =>
+                              member.id === item.message.sender_id,
+                          ) ??
+                          null,
+                      }}
                       currentUserId={currentUserId}
                       groupMessages={item.groupMessages}
                       isMine={item.message.sender_id === currentUserId}

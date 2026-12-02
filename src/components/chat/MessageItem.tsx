@@ -42,9 +42,14 @@ export default function MessageItem({
   >(null);
   const [showAllGroupReactions, setShowAllGroupReactions] = useState(false);
   const downloadAllImagesRef = useRef<(() => Promise<void>) | null>(null);
+  const downloadAllImagesAsRef = useRef<(() => Promise<void>) | null>(null);
   const registerDownloadAll = useCallback(
-    (downloadAll: () => Promise<void>) => {
+    (
+      downloadAll: () => Promise<void>,
+      downloadAllAs: () => Promise<void>,
+    ) => {
       downloadAllImagesRef.current = downloadAll;
+      downloadAllImagesAsRef.current = downloadAllAs;
     },
     [],
   );
@@ -181,9 +186,14 @@ export default function MessageItem({
           quickReactions={quickReactions}
           onReply={() => onReply(message)}
           onDelete={handleOpenDeleteModal}
-          onForward={() => onForward(message)}
+          onForward={() =>
+            onForward(message, isImageGroup ? groupMessages : undefined)
+          }
           onDownloadGroup={async () => {
             await downloadAllImagesRef.current?.();
+          }}
+          onDownloadGroupAs={async () => {
+            await downloadAllImagesAsRef.current?.();
           }}
         />
         {/* )} */}

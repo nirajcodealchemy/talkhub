@@ -274,6 +274,7 @@ export default function ChatWindow({
           isLoadingOlder={isLoadingOlder}
           isLoadingMessages={isLoadingMessages}
           messages={conversation.messages}
+          groupMembers={conversation.group_members}
           hasMoreMessages={hasMoreMessages}
           onEditMessage={handleEditRequest}
           isGroup={!!conversation.is_group}

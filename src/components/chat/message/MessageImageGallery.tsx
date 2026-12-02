@@ -12,6 +12,8 @@ import {
   downloadBlob,
   fetchAttachmentBlob,
   refreshAttachmentUrl,
+  requestSaveFileHandle,
+  saveBlobAs,
 } from "./attachmentDownload";
 
 const STORAGE_KEY = "talkhub_downloaded_images";
@@ -190,13 +192,14 @@ export default function MessageImageGallery({
     }
   }, [downloadedImageIds, getImageUrl, images]);
 
-  const handleDownloadAll = useCallback(async () => {
-    if (isDownloadingAll) return;
+  const createImageArchive = useCallback(async () => {
+    const uniqueImages = [
+      ...new Map(images.map((image) => [image.id, image])).values(),
+    ];
+    if (uniqueImages.length === 0) {
+      throw new Error("This image group is empty.");
+    }
 
-    setIsDownloadingAll(true);
-    setDownloadAllError("");
-    try {
-      const uniqueImages = [...new Map(images.map((image) => [image.id, image])).values()];
       const zip = new JSZip();
       const usedNames = new Set<string>();
 
@@ -228,11 +231,25 @@ export default function MessageImageGallery({
         type: "blob",
         compression: "STORE",
       });
-      downloadBlob(zipBlob, `talkhub-images-${message.id}.zip`);
+    return {
+      blob: zipBlob,
+      images: uniqueImages,
+      filename: `talkhub-images-${message.media_group_id ?? message.id}.zip`,
+    };
+  }, [getImageUrl, images, message.id, message.media_group_id]);
+
+  const handleDownloadAll = useCallback(async () => {
+    if (isDownloadingAll) return;
+
+    setIsDownloadingAll(true);
+    setDownloadAllError("");
+    try {
+      const archive = await createImageArchive();
+      downloadBlob(archive.blob, archive.filename);
 
       const updatedIds = new Set([
         ...downloadedImageIds,
-        ...uniqueImages.map((image) => image.id),
+        ...archive.images.map((image) => image.id),
       ]);
       setDownloadedImageIds(updatedIds);
 
@@ -253,11 +270,31 @@ export default function MessageImageGallery({
     } finally {
       setIsDownloadingAll(false);
     }
-  }, [downloadedImageIds, getImageUrl, images, isDownloadingAll, message.id, t2]);
+  }, [createImageArchive, downloadedImageIds, isDownloadingAll, t2]);
+
+  const handleDownloadAllAs = useCallback(async () => {
+    if (isDownloadingAll) return;
+
+    const filename = `talkhub-images-${message.media_group_id ?? message.id}.zip`;
+    // Open the browser picker synchronously from the menu click, before any
+    // network requests, so browser user-activation requirements are met.
+    const fileHandlePromise = requestSaveFileHandle(filename);
+    setIsDownloadingAll(true);
+
+    try {
+      const fileHandle = fileHandlePromise
+        ? await fileHandlePromise
+        : null;
+      const archive = await createImageArchive();
+      await saveBlobAs(archive.blob, filename, fileHandle ? Promise.resolve(fileHandle) : null);
+    } finally {
+      setIsDownloadingAll(false);
+    }
+  }, [createImageArchive, isDownloadingAll, message.id, message.media_group_id]);
 
   useEffect(() => {
-    onDownloadAllReady?.(handleDownloadAll);
-  }, [handleDownloadAll, onDownloadAllReady]);
+    onDownloadAllReady?.(handleDownloadAll, handleDownloadAllAs);
+  }, [handleDownloadAll, handleDownloadAllAs, onDownloadAllReady]);
 
   const moveGallery = useCallback(
     (direction: -1 | 1) => {

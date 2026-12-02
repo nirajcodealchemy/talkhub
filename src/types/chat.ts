@@ -108,7 +108,10 @@ export type MessageImageGalleryProps = {
   isMine: boolean;
   message: ChatMessage;
   groupMessages?: ChatMessage[];
-  onDownloadAllReady?: (downloadAll: () => Promise<void>) => void;
+  onDownloadAllReady?: (
+    downloadAll: () => Promise<void>,
+    downloadAllAs: () => Promise<void>,
+  ) => void;
   onRequestDeleteImage?: (imageId: string) => void;
 };
 
@@ -142,7 +145,7 @@ export type ChatWindowProps = {
   replyTo: ChatMessage | null;
   conversation: ChatConversation;
   onAttachment?: (file: File) => void;
-  onForward: (message: ChatMessage) => void;
+  onForward: (message: ChatMessage, groupMessages?: ChatMessage[]) => void;
   onReply: (message: ChatMessage | null) => void;
   onAttachments?: (files: File[], caption?: string) => void;
   onSend: (
@@ -211,12 +214,13 @@ export type MessageItemProps = {
   currentUserId: string;
   groupMessages?: ChatMessage[];
   onReply: (message: ChatMessage) => void;
-  onForward: (message: ChatMessage) => void;
+  onForward: (message: ChatMessage, groupMessages?: ChatMessage[]) => void;
   onEditRequest: (message: ChatMessage) => void;
 };
 
 export type MessageListProps = {
   isGroup?: boolean;
+  groupMembers?: GroupMember[];
   currentUserId: string;
   messages: ChatMessage[];
   isLoadingOlder: boolean;
@@ -227,7 +231,7 @@ export type MessageListProps = {
   typingMemberNames?: string[];
   onAtLatestChange?: (isAtLatest: boolean) => void;
   onReply: (message: ChatMessage) => void;
-  onForward: (message: ChatMessage) => void;
+  onForward: (message: ChatMessage, groupMessages?: ChatMessage[]) => void;
   onEditMessage: (message: ChatMessage) => void;
 };
 
