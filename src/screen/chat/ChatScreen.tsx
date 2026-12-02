@@ -348,14 +348,14 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
     message: ChatMessage,
   ) => {
     try {
-      await Promise.all(
-        targetConversationIds.map((targetConversationId) =>
-          forwardMessage({
-            targetConversationId,
-            originalMessage: message,
-          }),
-        ),
-      );
+      await forwardMessage({
+        targetConversationIds,
+        originalMessage: message,
+      });
+
+      if (targetConversationIds.length === 1) {
+        handleSelect(targetConversationIds[0]);
+      }
 
       setMessageToForward(null);
     } catch (error) {

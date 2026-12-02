@@ -109,6 +109,7 @@ export type MessageImageGalleryProps = {
   message: ChatMessage;
   groupMessages?: ChatMessage[];
   onDownloadAllReady?: (downloadAll: () => Promise<void>) => void;
+  onRequestDeleteImage?: (imageId: string) => void;
 };
 
 export type MessageTextContentProps = {

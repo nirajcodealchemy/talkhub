@@ -5,7 +5,7 @@ import JSZip from "jszip";
 import { useTranslations } from "next-intl";
 import { formatFileSize } from "@/src/utils";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Trash2, X } from "lucide-react";
 import type { ChatMessage, MessageImageGalleryProps } from "@/src/types";
 import {
   downloadAttachment,
@@ -58,6 +58,7 @@ export default function MessageImageGallery({
   message,
   groupMessages,
   onDownloadAllReady,
+  onRequestDeleteImage,
 }: MessageImageGalleryProps) {
   const t = useTranslations("screen.chat.MessageItem");
   const t2 = useTranslations("screen.chat.messageImageGallery");
@@ -85,6 +86,10 @@ export default function MessageImageGallery({
   const visibleImages = images.slice(0, 4);
   const remainingCount = images.length - visibleImages.length;
   const caption = images.find((image) => image.content?.trim())?.content ?? "";
+  const currentViewerImageIndex =
+    activeImageIndex === null || images.length === 0
+      ? null
+      : Math.min(activeImageIndex, images.length - 1);
 
   const getImageUrl = useCallback(
     (image: ChatMessage) => refreshedUrls[image.id] || image.attachment_url,
@@ -261,7 +266,11 @@ export default function MessageImageGallery({
           return currentIndex;
         }
 
-        const currentPosition = accessibleImageIndexes.indexOf(currentIndex);
+        const boundedIndex = Math.min(
+          currentIndex,
+          accessibleImageIndexes.length - 1,
+        );
+        const currentPosition = accessibleImageIndexes.indexOf(boundedIndex);
         const safePosition = currentPosition === -1 ? 0 : currentPosition;
         const nextPosition =
           (safePosition + direction + accessibleImageIndexes.length) %
@@ -470,7 +479,7 @@ export default function MessageImageGallery({
         </>
       )}
 
-      {activeImageIndex !== null && (
+      {currentViewerImageIndex !== null && (
         <div
           className="fixed inset-0 z-120 flex flex-col bg-black/95 p-3 text-white sm:p-5"
           role="dialog"
@@ -484,18 +493,32 @@ export default function MessageImageGallery({
         >
           <div className="flex shrink-0 items-center justify-between gap-3">
             <span className="text-sm font-medium">
-              {activeImageIndex + 1} / {images.length}
+              {currentViewerImageIndex + 1} / {images.length}
             </span>
 
             <div className="flex items-center gap-2">
-              {images[activeImageIndex] &&
-                getImageUrl(images[activeImageIndex]) &&
+              {currentViewerImageIndex !== null && onRequestDeleteImage && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onRequestDeleteImage(images[currentViewerImageIndex].id)
+                  }
+                  className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-destructive/80"
+                  aria-label={t2("deleteCurrentImage")}
+                  title={t2("deleteCurrentImage")}
+                >
+                  <Trash2 size={18} />
+                </button>
+              )}
+
+              {images[currentViewerImageIndex] &&
+                getImageUrl(images[currentViewerImageIndex]) &&
                 !isMine &&
-                !downloadedImageIds.has(images[activeImageIndex].id) && (
+                !downloadedImageIds.has(images[currentViewerImageIndex].id) && (
                   <button
                     type="button"
                     onClick={() => {
-                      const selectedImage = images[activeImageIndex];
+                      const selectedImage = images[currentViewerImageIndex];
                       const selectedImageUrl = selectedImage
                         ? getImageUrl(selectedImage)
                         : null;
@@ -538,20 +561,20 @@ export default function MessageImageGallery({
               </button>
             )}
 
-            {images[activeImageIndex] &&
-            getImageUrl(images[activeImageIndex]) ? (
+            {images[currentViewerImageIndex] &&
+            getImageUrl(images[currentViewerImageIndex]) ? (
               <img
-                key={images[activeImageIndex].id}
-                src={getImageUrl(images[activeImageIndex])!}
+                key={images[currentViewerImageIndex].id}
+                src={getImageUrl(images[currentViewerImageIndex])!}
                 onError={() =>
-                  void refreshImageUrl(images[activeImageIndex])
+                  void refreshImageUrl(images[currentViewerImageIndex])
                 }
                 alt={
-                  images[activeImageIndex].attachment_name ||
-                  `Image ${activeImageIndex + 1}`
+                  images[currentViewerImageIndex].attachment_name ||
+                  `Image ${currentViewerImageIndex + 1}`
                 }
                 className={`max-h-full max-w-full select-none object-contain transition-all duration-300 ${
-                  !isMine && !downloadedImageIds.has(images[activeImageIndex].id)
+                  !isMine && !downloadedImageIds.has(images[currentViewerImageIndex].id)
                     ? "scale-105 blur-md"
                     : ""
                 }`}
@@ -580,11 +603,11 @@ export default function MessageImageGallery({
                   <button
                     type="button"
                     key={image.id}
-                    aria-current={activeImageIndex === index}
+                    aria-current={currentViewerImageIndex === index}
                     onClick={() => setActiveImageIndex(index)}
                     aria-label={t2("showImageN", { current: index + 1 })}
                     className={`h-12 w-12 shrink-0 overflow-hidden rounded-md border-2 transition sm:h-14 sm:w-14 ${
-                      activeImageIndex === index
+                      currentViewerImageIndex === index
                         ? "border-white opacity-100"
                         : "border-transparent opacity-55 hover:opacity-100"
                     } cursor-pointer`}

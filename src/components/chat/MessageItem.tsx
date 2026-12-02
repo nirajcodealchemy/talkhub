@@ -34,6 +34,12 @@ export default function MessageItem({
   const locale = useLocale();
   const [deleteError, setDeleteError] = useState("");
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [deleteTargetMessageIds, setDeleteTargetMessageIds] = useState<
+    string[]
+  >([]);
+  const [deleteTargetMediaGroupId, setDeleteTargetMediaGroupId] = useState<
+    string | null
+  >(null);
   const [showAllGroupReactions, setShowAllGroupReactions] = useState(false);
   const downloadAllImagesRef = useRef<(() => Promise<void>) | null>(null);
   const registerDownloadAll = useCallback(
@@ -95,8 +101,21 @@ export default function MessageItem({
     onEditRequest?.(message);
   };
 
-  const handleOpenDeleteModal = () => {
+  const handleOpenDeleteModal = (messageIds?: string[]) => {
     setDeleteError("");
+    const isDeletingWholeGroup =
+      messageIds === undefined &&
+      message.message_type === "image" &&
+      Boolean(message.media_group_id);
+    setDeleteTargetMessageIds(
+      messageIds ??
+        (isDeletingWholeGroup && groupMessages?.length
+          ? groupMessages.map((groupMessage) => groupMessage.id)
+          : [message.id]),
+    );
+    setDeleteTargetMediaGroupId(
+      isDeletingWholeGroup ? (message.media_group_id ?? null) : null,
+    );
     setIsDeleteModalOpen(true);
   };
 
@@ -108,11 +127,15 @@ export default function MessageItem({
 
       await deleteMessage({
         messageId: message.id,
+        messageIds: deleteTargetMessageIds,
+        mediaGroupId: deleteTargetMediaGroupId,
         conversationId: message.conversation_id,
         deleteForEveryone,
       });
 
       setIsDeleteModalOpen(false);
+      setDeleteTargetMessageIds([]);
+      setDeleteTargetMediaGroupId(null);
     } catch (error) {
       console.error("Message deletion failed:", error);
 
@@ -168,9 +191,7 @@ export default function MessageItem({
         {/* Message bubble */}
         <div
           className={`relative rounded-[18px] shadow-sm ${
-            isImageGroup
-              ? "bg-conversation-item-bg text-foreground"
-              : isMine
+            isMine
               ? "bg-chart-4 text-primary-foreground"
               : "bg-conversation-item-bg text-foreground"
           } ${
@@ -284,6 +305,9 @@ export default function MessageItem({
                   message={message}
                   groupMessages={groupMessages}
                   onDownloadAllReady={registerDownloadAll}
+                  onRequestDeleteImage={(imageId) =>
+                    handleOpenDeleteModal([imageId])
+                  }
                 />
               )}
               {(message.message_type === "sticker" ||
@@ -326,9 +350,7 @@ export default function MessageItem({
           {/* Timestamp and delivery/read status */}
           <div
             className={`mt-1 flex items-center justify-end gap-1 text-[11px] ${
-              isMine && !isImageGroup
-                ? "text-primary-foreground/80"
-                : "text-muted-foreground"
+              isMine ? "text-primary-foreground/80" : "text-muted-foreground"
             }`}
           >
             {message.edited_at && !isDeleted && (
@@ -353,9 +375,9 @@ export default function MessageItem({
                 <CheckCheck
                   size={15}
                   className={
-                    isImageGroup
+                    !isMine
                       ? "text-muted-foreground"
-                      : "text-primary-foreground/60"
+                      : "text-primary-foreground/80"
                   }
                   strokeWidth={2.5}
                 />
@@ -365,7 +387,7 @@ export default function MessageItem({
                   className={
                     isImageGroup
                       ? "text-muted-foreground"
-                      : "text-primary-foreground/60"
+                      : "text-primary-foreground/80"
                   }
                   strokeWidth={2.5}
                 />

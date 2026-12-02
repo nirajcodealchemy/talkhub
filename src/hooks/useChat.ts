@@ -919,12 +919,17 @@ export function useForwardMessage() {
     mutationKey: ["forwardMessage"],
 
     mutationFn: async ({
-      targetConversationId,
+      targetConversationIds,
       originalMessage,
     }: {
-      targetConversationId: string;
+      targetConversationIds: string[];
       originalMessage: ChatMessage;
     }) => {
+      const uniqueConversationIds = [...new Set(targetConversationIds)];
+      if (uniqueConversationIds.length === 0) {
+        throw new Error("Select at least one conversation to forward to.");
+      }
+
       const {
         data: { user },
         error: authError,
@@ -934,31 +939,35 @@ export function useForwardMessage() {
         throw new Error("You must be logged in to forward messages.");
       }
 
-      const { data, error } = await supabase
+      const { error } = await supabase
         .from("messages")
-        .insert({
-          conversation_id: targetConversationId,
-          sender_id: user.id,
-          content: originalMessage.content,
-          message_type: originalMessage.message_type ?? "text",
-          sticker_url: originalMessage.sticker_url ?? null,
-          forwarded_from_id: originalMessage.id,
-          attachment_path: originalMessage.attachment_path,
-          attachment_name: originalMessage.attachment_name,
-          attachment_type: originalMessage.attachment_type,
-          attachment_size: originalMessage.attachment_size,
-        })
-        .select()
-        .single();
+        .insert(
+          uniqueConversationIds.map((targetConversationId) => ({
+            conversation_id: targetConversationId,
+            sender_id: user.id,
+            content: originalMessage.content,
+            message_type: originalMessage.message_type ?? "text",
+            sticker_url: originalMessage.sticker_url ?? null,
+            forwarded_from_id: originalMessage.id,
+            attachment_path: originalMessage.attachment_path,
+            attachment_name: originalMessage.attachment_name,
+            attachment_type: originalMessage.attachment_type,
+            attachment_size: originalMessage.attachment_size,
+          })),
+        );
 
       if (error) throw error;
 
-      return data;
+      return uniqueConversationIds;
     },
 
-    onSuccess: (_data, variables) => {
+    onSuccess: (targetConversationIds) => {
+      const targetIds = new Set(targetConversationIds);
       void queryClient.invalidateQueries({
-        queryKey: ["messages", variables.targetConversationId],
+        predicate: (query) =>
+          query.queryKey[0] === "messages" &&
+          typeof query.queryKey[1] === "string" &&
+          targetIds.has(query.queryKey[1]),
       });
 
       void queryClient.invalidateQueries({

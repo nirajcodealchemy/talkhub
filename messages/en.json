@@ -213,6 +213,7 @@
         "viewImageN": "View image {current} of {total}",
         "downloadCurrentImage": "Download current image",
         "viewAdditionalImages": "View {count} additional images",
+        "deleteCurrentImage": "Delete current image",
         "downloadAllError": "Unable to download all images. Please try again."
       },
       "AddMembersPanel": {

@@ -3,6 +3,19 @@
 import { createClient } from "../lib";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
+type CachedMessage = {
+  id: string;
+  is_deleted_for_everyone?: boolean;
+  deleted_for_me?: boolean;
+  [key: string]: unknown;
+};
+
+type CachedMessagePages = {
+  pages: CachedMessage[][];
+  pageParams: unknown[];
+  [key: string]: unknown;
+};
+
 export function useDeleteMessage() {
   const supabase = createClient();
   const queryClient = useQueryClient();
@@ -12,13 +25,21 @@ export function useDeleteMessage() {
 
     mutationFn: async ({
       messageId,
+      messageIds,
+      mediaGroupId,
       conversationId,
       deleteForEveryone,
     }: {
       messageId: string;
+      messageIds?: string[];
+      mediaGroupId?: string | null;
       conversationId: string;
       deleteForEveryone: boolean;
     }) => {
+      let targetMessageIds = [
+        ...new Set(messageIds?.length ? messageIds : [messageId]),
+      ];
+
       const {
         data: { user },
         error: authError,
@@ -30,34 +51,57 @@ export function useDeleteMessage() {
 
       if (deleteForEveryone) {
         // Only the original sender can delete for everyone.
-        const { data, error } = await supabase
+        let request = supabase
           .from("messages")
           .update({
             is_deleted_for_everyone: true,
             deleted_at: new Date().toISOString(),
           })
-          .eq("id", messageId)
-          .eq("sender_id", user.id)
-          .select("id")
-          .maybeSingle();
+          .eq("conversation_id", conversationId)
+          .eq("sender_id", user.id);
+
+        request = mediaGroupId
+          ? request.eq("media_group_id", mediaGroupId)
+          : request.in("id", targetMessageIds);
+
+        const { data, error } = await request.select("id");
 
         if (error) throw error;
 
-        if (!data) {
+        if (
+          !data?.length ||
+          (!mediaGroupId && data.length !== targetMessageIds.length)
+        ) {
           throw new Error(
             "This message could not be deleted. It may not exist, may already be deleted, or may belong to another sender.",
           );
         }
+        targetMessageIds = data.map((row) => row.id);
       } else {
         // Hide the message only for the current user.
+        if (mediaGroupId) {
+          const { data, error } = await supabase
+            .from("messages")
+            .select("id")
+            .eq("conversation_id", conversationId)
+            .eq("media_group_id", mediaGroupId);
+
+          if (error) throw error;
+          targetMessageIds = (data ?? []).map((row) => row.id);
+          if (targetMessageIds.length === 0) {
+            throw new Error("This image group could not be found.");
+          }
+        }
+
         const { error } = await supabase.from("message_deletions").upsert(
-          {
-            message_id: messageId,
+          targetMessageIds.map((targetMessageId) => ({
+            message_id: targetMessageId,
             user_id: user.id,
             deleted_at: new Date().toISOString(),
-          },
+          })),
           {
             onConflict: "message_id,user_id",
+            ignoreDuplicates: true,
           },
         );
 
@@ -66,23 +110,25 @@ export function useDeleteMessage() {
 
       return {
         messageId,
+        messageIds: targetMessageIds,
         conversationId,
         deleteForEveryone,
       };
     },
 
-    onSuccess: ({ messageId, conversationId, deleteForEveryone }) => {
+    onSuccess: ({ messageIds, conversationId, deleteForEveryone }) => {
       const queryKey = ["messages", conversationId];
+      const deletedIds = new Set(messageIds);
 
       // Keep the message in the cache and mark it as deleted.
-      queryClient.setQueryData(queryKey, (old: any) => {
+      queryClient.setQueryData<CachedMessagePages>(queryKey, (old) => {
         if (!old?.pages) return old;
 
         return {
           ...old,
-          pages: old.pages.map((page: any[]) =>
+          pages: old.pages.map((page) =>
             page.map((message) => {
-              if (message.id !== messageId) return message;
+              if (!deletedIds.has(message.id)) return message;
 
               return deleteForEveryone
                 ? {

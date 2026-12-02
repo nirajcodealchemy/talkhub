@@ -88,10 +88,48 @@ export default function MessageList({
       const isDeleted =
         message.is_deleted_for_everyone || message.deleted_for_me;
 
-      // Deleted images need their own row. If a deleted image is used as the
-      // lead item for a media group, MessageItem renders its deleted state
-      // instead of the rest of the group's images.
-      if (message.message_type === "image" && isDeleted) {
+      // Delete-for-me removes grouped images from this user's gallery instead
+      // of leaving one tombstone per image.
+      if (
+        message.message_type === "image" &&
+        message.deleted_for_me &&
+        message.media_group_id
+      ) {
+        return;
+      }
+
+      if (
+        message.message_type === "image" &&
+        message.is_deleted_for_everyone
+      ) {
+        const deletedGroupId = message.media_group_id;
+        if (deletedGroupId) {
+          if (processedGroups.has(deletedGroupId)) return;
+
+          const deletedGroup = messages.filter(
+            (item) => item.media_group_id === deletedGroupId,
+          );
+          const wholeGroupDeleted =
+            deletedGroup.length > 0 &&
+            deletedGroup.every((item) => item.is_deleted_for_everyone);
+
+          if (wholeGroupDeleted) {
+            processedGroups.add(deletedGroupId);
+            result.push({
+              key: deletedGroupId,
+              message,
+              groupMessages: deletedGroup,
+            });
+          }
+          return;
+        }
+
+        result.push({ key: message.id, message });
+        return;
+      }
+
+      // Keep the existing tombstone for non-image and ungrouped messages.
+      if (isDeleted) {
         result.push({ key: message.id, message });
         return;
       }
