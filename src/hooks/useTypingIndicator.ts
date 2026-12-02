@@ -1,6 +1,7 @@
 "use client";
 
 import { createClient } from "@/src/lib";
+import type { RealtimeChannel } from "@supabase/supabase-js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export function useTypingIndicator(
@@ -8,10 +9,17 @@ export function useTypingIndicator(
   currentUserId: string,
 ) {
   const [isOtherUserTyping, setIsOtherUserTyping] = useState(false);
+  const [typingUsers, setTypingUsers] = useState<{
+    conversationId: string;
+    ids: string[];
+  }>({ conversationId, ids: [] });
 
-  const channelRef = useRef<any>(null);
+  const channelRef = useRef<RealtimeChannel | null>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const receiverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const memberTimeoutsRef = useRef(
+    new Map<string, ReturnType<typeof setTimeout>>(),
+  );
   const isSubscribedRef = useRef(false);
 
   const supabase = useMemo(() => createClient(), []);
@@ -36,7 +44,7 @@ export function useTypingIndicator(
 
       if (!channel || !isSubscribedRef.current) return;
 
-      const { error } = await channel.send({
+      const status = await channel.send({
         type: "broadcast",
         event: "typing",
         payload: {
@@ -45,8 +53,8 @@ export function useTypingIndicator(
         },
       });
 
-      if (error) {
-        console.error("Typing broadcast error:", error);
+      if (status !== "ok") {
+        console.error("Typing broadcast error:", status);
       }
     },
     [currentUserId],
@@ -71,6 +79,7 @@ export function useTypingIndicator(
   useEffect(() => {
     if (!conversationId || !currentUserId) return;
 
+    const memberTimeouts = memberTimeoutsRef.current;
     const channel = supabase.channel(`talkhub-typing:${conversationId}`);
 
     channelRef.current = channel;
@@ -78,6 +87,47 @@ export function useTypingIndicator(
     channel
       .on("broadcast", { event: "typing" }, ({ payload }) => {
         if (payload?.user_id === currentUserId) return;
+
+        const typingUserId = payload?.user_id;
+        if (typeof typingUserId === "string") {
+          const existingTimeout = memberTimeouts.get(typingUserId);
+          if (existingTimeout) clearTimeout(existingTimeout);
+          memberTimeouts.delete(typingUserId);
+
+          if (payload?.is_typing) {
+            setTypingUsers((current) => {
+              const ids =
+                current.conversationId === conversationId ? current.ids : [];
+              return {
+                conversationId,
+                ids: ids.includes(typingUserId) ? ids : [...ids, typingUserId],
+              };
+            });
+            memberTimeouts.set(
+              typingUserId,
+              setTimeout(() => {
+                memberTimeouts.delete(typingUserId);
+                setTypingUsers((current) =>
+                  current.conversationId === conversationId
+                    ? {
+                        conversationId,
+                        ids: current.ids.filter((id) => id !== typingUserId),
+                      }
+                    : current,
+                );
+              }, 2500),
+            );
+          } else {
+            setTypingUsers((current) =>
+              current.conversationId === conversationId
+                ? {
+                    conversationId,
+                    ids: current.ids.filter((id) => id !== typingUserId),
+                  }
+                : current,
+            );
+          }
+        }
 
         clearReceiverTimeout();
 
@@ -99,6 +149,8 @@ export function useTypingIndicator(
     return () => {
       clearTypingTimeout();
       clearReceiverTimeout();
+      memberTimeouts.forEach((timeout) => clearTimeout(timeout));
+      memberTimeouts.clear();
 
       isSubscribedRef.current = false;
 
@@ -107,6 +159,7 @@ export function useTypingIndicator(
       }
 
       setIsOtherUserTyping(false);
+      setTypingUsers({ conversationId, ids: [] });
 
       void supabase.removeChannel(channel);
     };
@@ -120,6 +173,8 @@ export function useTypingIndicator(
 
   return {
     isOtherUserTyping,
+    typingUserIds:
+      typingUsers.conversationId === conversationId ? typingUsers.ids : [],
     notifyTyping,
     stopTyping,
   };

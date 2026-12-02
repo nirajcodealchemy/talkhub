@@ -20,10 +20,22 @@ function safeFilename(filename: string) {
   return filename.trim().replace(/[<>:"/\\|?*\x00-\x1F]/g, "_") || "attachment";
 }
 
-async function fetchAttachment(url: string) {
+export async function fetchAttachmentBlob(url: string) {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Download failed (${response.status}).`);
   return response.blob();
+}
+
+export function downloadBlob(blob: Blob, filename: string) {
+  const blobUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+
+  link.href = blobUrl;
+  link.download = safeFilename(filename);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
 }
 
 export async function refreshAttachmentUrl(attachmentPath: string) {
@@ -40,16 +52,8 @@ export async function refreshAttachmentUrl(attachmentPath: string) {
 }
 
 export async function downloadAttachment(url: string, filename: string) {
-  const blob = await fetchAttachment(url);
-  const blobUrl = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-
-  link.href = blobUrl;
-  link.download = safeFilename(filename);
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+  const blob = await fetchAttachmentBlob(url);
+  downloadBlob(blob, filename);
 }
 
 export async function downloadAttachmentAs(url: string, filename: string) {
@@ -66,7 +70,7 @@ export async function downloadAttachmentAs(url: string, filename: string) {
     suggestedName: safeFilename(filename),
   });
   const fileHandle = await fileHandlePromise;
-  const blob = await fetchAttachment(url);
+  const blob = await fetchAttachmentBlob(url);
   const writable = await fileHandle.createWritable();
 
   try {

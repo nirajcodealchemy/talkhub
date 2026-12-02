@@ -108,6 +108,7 @@ export type MessageImageGalleryProps = {
   isMine: boolean;
   message: ChatMessage;
   groupMessages?: ChatMessage[];
+  onDownloadAllReady?: (downloadAll: () => Promise<void>) => void;
 };
 
 export type MessageTextContentProps = {
@@ -126,6 +127,7 @@ export type ChatSideBarProps = {
   onSelect: (id: string) => void;
   conversations: ChatConversation[];
   onStartChat?: (userId: string) => void | Promise<void>;
+  typingMembers?: { conversationId: string; names: string[] } | null;
 };
 
 export type ChatWindowProps = {
@@ -148,6 +150,10 @@ export type ChatWindowProps = {
     stickerUrl?: string | null,
     messageType?: "text" | "sticker" | "gif",
   ) => void | Promise<void>;
+  onTypingMembersChange?: (
+    conversationId: string,
+    memberNames: string[],
+  ) => void;
 };
 
 export type MessageSenderProfile = {
@@ -217,6 +223,7 @@ export type MessageListProps = {
   hasMoreMessages: boolean;
   isLoadingMessages?: boolean;
   isOtherUserTyping?: boolean;
+  typingMemberNames?: string[];
   onAtLatestChange?: (isAtLatest: boolean) => void;
   onReply: (message: ChatMessage) => void;
   onForward: (message: ChatMessage) => void;

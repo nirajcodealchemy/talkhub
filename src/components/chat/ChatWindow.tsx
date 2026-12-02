@@ -25,6 +25,7 @@ export default function ChatWindow({
   onAttachment,
   onAttachments,
   currentUserId,
+  onTypingMembersChange,
   isLoadingOlder,
   hasMoreMessages,
   isLoadingMessages,
@@ -46,10 +47,29 @@ export default function ChatWindow({
   const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(
     null,
   );
-  const { isOtherUserTyping, notifyTyping, stopTyping } = useTypingIndicator(
-    conversation.id,
-    currentUserId,
+  const {
+    isOtherUserTyping,
+    typingUserIds,
+    notifyTyping,
+    stopTyping,
+  } = useTypingIndicator(conversation.id, currentUserId);
+  const typingMemberNames = useMemo(
+    () =>
+      typingUserIds
+        .filter((userId) => userId !== currentUserId)
+        .map((userId) => {
+          const member = conversation.group_members?.find(
+            (groupMember) => groupMember.id === userId,
+          );
+          return member?.full_name?.trim() || member?.username || null;
+        })
+        .filter((name): name is string => Boolean(name)),
+    [conversation.group_members, currentUserId, typingUserIds],
   );
+
+  useEffect(() => {
+    onTypingMembersChange?.(conversation.id, typingMemberNames);
+  }, [conversation.id, onTypingMembersChange, typingMemberNames]);
 
   const aiCache = useRef<Map<string, AICacheData>>(new Map());
 
@@ -258,6 +278,7 @@ export default function ChatWindow({
           onEditMessage={handleEditRequest}
           isGroup={!!conversation.is_group}
           isOtherUserTyping={isOtherUserTyping}
+          typingMemberNames={typingMemberNames}
           onAtLatestChange={onAtLatestChange}
         />
 

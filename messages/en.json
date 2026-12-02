@@ -70,6 +70,9 @@
       },
       "ChatSidebar": {
         "chats": "Chats",
+        "oneMemberTyping": "{name} is typing…",
+        "twoMembersTyping": "{first} and {second} are typing…",
+        "severalMembersTyping": "Several people are typing…",
         "logout": "Logout",
         "createGroup": "Create Group",
         "editProfile": "Edit Profile",
@@ -169,9 +172,9 @@
         "readLess": "Read less",
         "textCopied": "Text copied!",
         "downloadAll": "Download all",
+        "downloadingAllImages": "Downloading images...",
         "moreOptions": "More options",
         "copyMessage": "Copy message",
-        "PreparingZip": "Preparing ZIP...",
         "sharedAttachment": "Shared attachment",
         "moreMessageOptions": "More message options",
         "youDeletedThisMessage": "You deleted this message",
@@ -208,7 +211,9 @@
         "loadingImage": "Loading image...",
         "showImageN": "Show image {current}",
         "viewImageN": "View image {current} of {total}",
-        "downloadCurrentImage": "Download current image"
+        "downloadCurrentImage": "Download current image",
+        "viewAdditionalImages": "View {count} additional images",
+        "downloadAllError": "Unable to download all images. Please try again."
       },
       "AddMembersPanel": {
         "backToGroupInfo": "Back to group information"
@@ -246,6 +251,9 @@
     "MessageList": {
       "today": "Today",
       "yesterday": "Yesterday",
+      "oneMemberTyping": "{name} is typing…",
+      "twoMembersTyping": "{first} and {second} are typing…",
+      "severalMembersTyping": "Several people are typing…",
       "scrollToNewMessages": "Scroll to {count} new messages",
       "scrollToLatestMessages": "Scroll to latest messages",
       "emptyMessage": "No messages yet. Send a message to start the conversation!"

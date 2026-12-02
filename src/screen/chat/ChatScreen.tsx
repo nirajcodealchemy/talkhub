@@ -48,6 +48,10 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
 
   const [selectedId, setSelectedId] = useState<string>("");
   const [isViewingLatest, setIsViewingLatest] = useState(false);
+  const [typingMembers, setTypingMembers] = useState<{
+    conversationId: string;
+    names: string[];
+  } | null>(null);
 
   const previousUserId = useRef(currentUserId);
   const readRequestsRef = useRef(new Set<string>());
@@ -62,6 +66,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
     // Reset the selected conversation when the account changes.
     setSelectedId("");
     setIsViewingLatest(false);
+    setTypingMembers(null);
 
     // Remove the previous user's conversation cache.
     if (previousUser) {
@@ -218,10 +223,28 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   function handleSelect(id: string) {
     if (id === selectedId) return;
 
+    setTypingMembers(null);
     failedReadRequestsRef.current.delete(id);
     setIsViewingLatest(false);
     setSelectedId(id);
   }
+
+  const handleTypingMembersChange = useCallback(
+    (conversationId: string, names: string[]) => {
+      setTypingMembers((current) => {
+        if (
+          current?.conversationId === conversationId &&
+          current.names.length === names.length &&
+          current.names.every((name, index) => name === names[index])
+        ) {
+          return current;
+        }
+
+        return { conversationId, names };
+      });
+    },
+    [],
+  );
 
   // START DIRECT CONVERSATION
 
@@ -233,6 +256,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
 
       await refetchConversations();
 
+      setTypingMembers(null);
       failedReadRequestsRef.current.delete(conversationId);
       setIsViewingLatest(false);
       setSelectedId(conversationId);
@@ -352,6 +376,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
           conversations={conversations}
           currentUserId={currentUserId}
           onStartChat={handleStartChat}
+          typingMembers={typingMembers}
         />
       </div>
 
@@ -372,12 +397,14 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
             isLoadingMessages={isMessagesLoading}
             onBack={() => {
               setIsViewingLatest(false);
+              setTypingMembers(null);
               setSelectedId("");
             }}
             onAttachments={handleAttachments}
             onLoadOlder={() => fetchNextPage()}
             isLoadingOlder={isFetchingNextPage}
             conversation={conversationWithMessages}
+            onTypingMembersChange={handleTypingMembersChange}
             onForward={(message) => setMessageToForward(message)}
           />
         ) : (

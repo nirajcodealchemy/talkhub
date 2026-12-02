@@ -429,7 +429,7 @@ export default function MessageContextMenu({
                   ) : (
                     <Download size={16} />
                   )}
-                  {isDownloading ? t("PreparingZip") : t("downloadAll")}
+                  {isDownloading ? t("downloadingAllImages") : t("downloadAll")}
                 </button>
               )}
 

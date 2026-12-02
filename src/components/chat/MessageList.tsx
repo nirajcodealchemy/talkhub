@@ -49,6 +49,7 @@ export default function MessageList({
   isLoadingOlder,
   hasMoreMessages,
   isOtherUserTyping,
+  typingMemberNames = [],
   onAtLatestChange,
 }: MessageListProps) {
   const initialScrollDone = useRef(false);
@@ -67,6 +68,17 @@ export default function MessageList({
   const [showScrollToLatest, setShowScrollToLatest] = useState(false);
 
   const t = useTranslations("screen.MessageList");
+  const groupTypingLabel =
+    typingMemberNames.length === 1
+      ? t("oneMemberTyping", { name: typingMemberNames[0] })
+      : typingMemberNames.length === 2
+        ? t("twoMembersTyping", {
+            first: typingMemberNames[0],
+            second: typingMemberNames[1],
+          })
+        : typingMemberNames.length > 2
+          ? t("severalMembersTyping")
+          : null;
   // Combine image rows belonging to the same group.
   const renderedMessages = useMemo(() => {
     const result: RenderMessage[] = [];
@@ -386,16 +398,25 @@ export default function MessageList({
           )}
 
           {/* Other user's typing indicator */}
-          {isOtherUserTyping && (
+          {((isGroup && Boolean(groupTypingLabel)) ||
+            (!isGroup && isOtherUserTyping)) && (
             <div className="flex justify-start px-2">
               <div className="flex items-center gap-1 rounded-full bg-conversation-item-bg px-4 py-3">
-                <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.3s]" />
-                <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.15s]" />
-                <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground" />
+                {isGroup && groupTypingLabel && (
+                  <span className="ml-1 text-xs text-muted-foreground">
+                    {groupTypingLabel}
+                  </span>
+                )}
+                {!isGroup && (
+                  <>
+                    <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.3s]" />
+                    <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.15s]" />
+                    <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground" />
+                  </>
+                )}
               </div>
             </div>
           )}
-
           <div ref={bottomRef} />
         </div>
       </div>
@@ -413,17 +434,6 @@ export default function MessageList({
           {newMessageCount > 0 ? <span>{newMessageCount}</span> : ""}
         </button>
       )}
-      {/* {showScrollToLatest && (
-        <button
-          type="button"
-          onClick={handleScrollToLatest}
-          className="absolute bottom-4 right-4 z-20 flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-border bg-background text-foreground shadow-lg transition-colors hover:bg-accent sm:right-6"
-          aria-label={t("scrollToLatestMessages")}
-          title={t("scrollToLatestMessages")}
-        >
-          <ArrowDown size={20} />
-        </button>
-      )} */}
     </div>
   );
 }

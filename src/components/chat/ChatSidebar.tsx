@@ -101,6 +101,7 @@ export default function ChatSidebar({
   onStartChat,
   conversations,
   currentUserId,
+  typingMembers,
 }: ChatSideBarProps) {
   const t = useTranslations("screen.chat.ChatSidebar");
   const locale = useLocale();

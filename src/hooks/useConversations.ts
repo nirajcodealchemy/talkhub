@@ -190,7 +190,11 @@ export function useConversations(userId: string) {
             : "",
 
           last_message_timestamp:
-            conv.last_message_at ?? conv.updated_at ?? conv.created_at ?? "",
+            // A newly created direct conversation has no message activity.
+            // Its created/updated timestamps are initialization metadata and
+            // must not move it above conversations with actual messages.
+            conv.last_message_at ??
+            (conv.is_group ? conv.updated_at ?? conv.created_at ?? "" : ""),
 
           last_message_sender: conv.last_message_sender_id ?? undefined,
 

@@ -1,8 +1,7 @@
 "use client";
 
-import JSZip from "jszip";
 import Image from "next/image";
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { MessageItemProps } from "@/src/types";
 import { useDeleteMessage } from "@/src/hooks";
 import { Ban, Check, CheckCheck } from "lucide-react";
@@ -36,6 +35,13 @@ export default function MessageItem({
   const [deleteError, setDeleteError] = useState("");
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [showAllGroupReactions, setShowAllGroupReactions] = useState(false);
+  const downloadAllImagesRef = useRef<(() => Promise<void>) | null>(null);
+  const registerDownloadAll = useCallback(
+    (downloadAll: () => Promise<void>) => {
+      downloadAllImagesRef.current = downloadAll;
+    },
+    [],
+  );
 
   const { mutateAsync: deleteMessage, isPending: isDeleting } =
     useDeleteMessage();
@@ -118,61 +124,6 @@ export default function MessageItem({
     }
   };
 
-  const handleDownloadImageGroupAsZip = async () => {
-    if (!isImageGroup || !groupMessages) return;
-
-    const downloadableImages = groupMessages.filter(
-      (image) => !!image.attachment_url,
-    );
-
-    if (downloadableImages.length === 0) return;
-
-    try {
-      const zip = new JSZip();
-
-      await Promise.all(
-        downloadableImages.map(async (image, index) => {
-          const response = await fetch(image.attachment_url!);
-
-          if (!response.ok) {
-            throw new Error(`Failed to download image ${index + 1}`);
-          }
-
-          const blob = await response.blob();
-
-          const originalName =
-            image.attachment_name?.trim() || `image-${index + 1}`;
-
-          const safeName = originalName.replace(/[<>:"/\\|?*\x00-\x1F]/g, "_");
-
-          zip.file(safeName, blob);
-        }),
-      );
-
-      const zipBlob = await zip.generateAsync({
-        type: "blob",
-        compression: "DEFLATE",
-        compressionOptions: {
-          level: 6,
-        },
-      });
-
-      const blobUrl = URL.createObjectURL(zipBlob);
-      const link = document.createElement("a");
-
-      link.href = blobUrl;
-      link.download = `talkhub-images-${message.id}.zip`;
-
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-
-      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
-    } catch (error) {
-      console.error("Image ZIP download failed:", error);
-    }
-  };
-
   if (message.is_system) {
     return (
       <div className="flex w-full justify-center py-2">
@@ -208,18 +159,26 @@ export default function MessageItem({
           onReply={() => onReply(message)}
           onDelete={handleOpenDeleteModal}
           onForward={() => onForward(message)}
-          onDownloadGroup={handleDownloadImageGroupAsZip}
+          onDownloadGroup={async () => {
+            await downloadAllImagesRef.current?.();
+          }}
         />
         {/* )} */}
 
         {/* Message bubble */}
         <div
           className={`relative rounded-[18px] shadow-sm ${
-            isMine
+            isImageGroup
+              ? "bg-conversation-item-bg text-foreground"
+              : isMine
               ? "bg-chart-4 text-primary-foreground"
               : "bg-conversation-item-bg text-foreground"
           } ${
-            message.message_type === "image" ? "px-1 pb-2 pt-1" : "px-4 py-2.5"
+            message.message_type === "image"
+              ? isImageGroup
+                ? "px-1 py-1"
+                : "px-1 pb-2 pt-1"
+              : "px-4 py-2.5"
           }`}
         >
           {/* Group sender name */}
@@ -324,6 +283,7 @@ export default function MessageItem({
                   isMine={isMine}
                   message={message}
                   groupMessages={groupMessages}
+                  onDownloadAllReady={registerDownloadAll}
                 />
               )}
               {(message.message_type === "sticker" ||
@@ -366,7 +326,9 @@ export default function MessageItem({
           {/* Timestamp and delivery/read status */}
           <div
             className={`mt-1 flex items-center justify-end gap-1 text-[11px] ${
-              isMine ? "text-primary-foreground/80" : "text-muted-foreground"
+              isMine && !isImageGroup
+                ? "text-primary-foreground/80"
+                : "text-muted-foreground"
             }`}
           >
             {message.edited_at && !isDeleted && (
@@ -390,13 +352,21 @@ export default function MessageItem({
               ) : isDelivered ? (
                 <CheckCheck
                   size={15}
-                  className="text-primary-foreground/60"
+                  className={
+                    isImageGroup
+                      ? "text-muted-foreground"
+                      : "text-primary-foreground/60"
+                  }
                   strokeWidth={2.5}
                 />
               ) : (
                 <Check
                   size={15}
-                  className="text-primary-foreground/60"
+                  className={
+                    isImageGroup
+                      ? "text-muted-foreground"
+                      : "text-primary-foreground/60"
+                  }
                   strokeWidth={2.5}
                 />
               ))}

@@ -1,19 +1,63 @@
 "use client";
 
 import Image from "next/image";
+import JSZip from "jszip";
 import { useTranslations } from "next-intl";
 import { formatFileSize } from "@/src/utils";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
 import type { ChatMessage, MessageImageGalleryProps } from "@/src/types";
-import { downloadAttachment, refreshAttachmentUrl } from "./attachmentDownload";
+import {
+  downloadAttachment,
+  downloadBlob,
+  fetchAttachmentBlob,
+  refreshAttachmentUrl,
+} from "./attachmentDownload";
 
 const STORAGE_KEY = "talkhub_downloaded_images";
+const IMAGE_TYPE_EXTENSIONS: Record<string, string> = {
+  "image/jpeg": ".jpg",
+  "image/jpg": ".jpg",
+  "image/png": ".png",
+  "image/gif": ".gif",
+  "image/webp": ".webp",
+  "image/heic": ".heic",
+  "image/heif": ".heif",
+  "image/avif": ".avif",
+};
+
+function getUniqueArchiveFilename(
+  image: ChatMessage,
+  index: number,
+  usedNames: Set<string>,
+) {
+  const mimeType = image.attachment_type?.split(";")[0]?.toLowerCase();
+  const pathExtension = image.attachment_path?.match(/\.[^./]+$/)?.[0] ?? "";
+  const fallbackExtension = IMAGE_TYPE_EXTENSIONS[mimeType ?? ""] ?? pathExtension;
+  const originalName = image.attachment_name?.trim();
+  const filename = (
+    originalName || `image-${index + 1}${fallbackExtension}`
+  ).replace(/[<>:"/\\|?*\x00-\x1F]/g, "_");
+  const dotIndex = filename.lastIndexOf(".");
+  const basename = dotIndex > 0 ? filename.slice(0, dotIndex) : filename;
+  const extension = dotIndex > 0 ? filename.slice(dotIndex) : "";
+
+  let uniqueName = filename;
+  let suffix = 2;
+  while (usedNames.has(uniqueName.toLowerCase())) {
+    uniqueName = `${basename} (${suffix})${extension}`;
+    suffix += 1;
+  }
+
+  usedNames.add(uniqueName.toLowerCase());
+  return uniqueName;
+}
 
 export default function MessageImageGallery({
   isMine,
   message,
   groupMessages,
+  onDownloadAllReady,
 }: MessageImageGalleryProps) {
   const t = useTranslations("screen.chat.MessageItem");
   const t2 = useTranslations("screen.chat.messageImageGallery");
@@ -22,6 +66,8 @@ export default function MessageImageGallery({
     new Set(),
   );
   const [activeImageIndex, setActiveImageIndex] = useState<number | null>(null);
+  const [isDownloadingAll, setIsDownloadingAll] = useState(false);
+  const [downloadAllError, setDownloadAllError] = useState("");
   const [refreshedUrls, setRefreshedUrls] = useState<Record<string, string>>({});
   const refreshAttempts = useRef(new Set<string>());
 
@@ -37,7 +83,7 @@ export default function MessageImageGallery({
 
   const isImageGroup = images.length > 1;
   const visibleImages = images.slice(0, 4);
-  const remainingCount = images.length - 4;
+  const remainingCount = images.length - visibleImages.length;
   const caption = images.find((image) => image.content?.trim())?.content ?? "";
 
   const getImageUrl = useCallback(
@@ -66,14 +112,8 @@ export default function MessageImageGallery({
   }, [images, getImageUrl, refreshImageUrl]);
 
   const accessibleImageIndexes = useMemo(
-    () =>
-      images.reduce<number[]>((indexes, image, index) => {
-        if (isMine || downloadedImageIds.has(image.id)) {
-          indexes.push(index);
-        }
-        return indexes;
-      }, []),
-    [images, isMine, downloadedImageIds],
+    () => images.map((_, index) => index),
+    [images],
   );
 
   useEffect(() => {
@@ -95,7 +135,7 @@ export default function MessageImageGallery({
     }
   }, []);
 
-  const handleDownload = async (
+  const handleDownload = useCallback(async (
     imageUrl: string,
     fileName?: string | null,
     imageId?: string,
@@ -143,7 +183,76 @@ export default function MessageImageGallery({
           : "Unable to save image. Please try again.",
       );
     }
-  };
+  }, [downloadedImageIds, getImageUrl, images]);
+
+  const handleDownloadAll = useCallback(async () => {
+    if (isDownloadingAll) return;
+
+    setIsDownloadingAll(true);
+    setDownloadAllError("");
+    try {
+      const uniqueImages = [...new Map(images.map((image) => [image.id, image])).values()];
+      const zip = new JSZip();
+      const usedNames = new Set<string>();
+
+      for (const [index, image] of uniqueImages.entries()) {
+        const filename = getUniqueArchiveFilename(image, index, usedNames);
+        const originalUrl = getImageUrl(image);
+        let blob: Blob;
+
+        try {
+          if (!originalUrl) throw new Error("Original image URL is unavailable.");
+          blob = await fetchAttachmentBlob(originalUrl);
+        } catch (error) {
+          if (!image.attachment_path) {
+            throw new Error(`${filename}: ${error instanceof Error ? error.message : "Download failed."}`);
+          }
+
+          const refreshedUrl = await refreshAttachmentUrl(image.attachment_path);
+          setRefreshedUrls((current) => ({
+            ...current,
+            [image.id]: refreshedUrl,
+          }));
+          blob = await fetchAttachmentBlob(refreshedUrl);
+        }
+
+        zip.file(filename, blob, { compression: "STORE" });
+      }
+
+      const zipBlob = await zip.generateAsync({
+        type: "blob",
+        compression: "STORE",
+      });
+      downloadBlob(zipBlob, `talkhub-images-${message.id}.zip`);
+
+      const updatedIds = new Set([
+        ...downloadedImageIds,
+        ...uniqueImages.map((image) => image.id),
+      ]);
+      setDownloadedImageIds(updatedIds);
+
+      try {
+        const savedIds = localStorage.getItem(STORAGE_KEY);
+        const parsedIds: unknown = savedIds ? JSON.parse(savedIds) : [];
+        const previousIds = Array.isArray(parsedIds)
+          ? parsedIds.filter((id): id is string => typeof id === "string")
+          : [];
+        const persistedIds = new Set([...previousIds, ...updatedIds]);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify([...persistedIds]));
+      } catch (error) {
+        console.error("Downloaded image state could not be saved:", error);
+      }
+    } catch (error) {
+      console.error("Image ZIP download failed:", error);
+      setDownloadAllError(t2("downloadAllError"));
+    } finally {
+      setIsDownloadingAll(false);
+    }
+  }, [downloadedImageIds, getImageUrl, images, isDownloadingAll, message.id, t2]);
+
+  useEffect(() => {
+    onDownloadAllReady?.(handleDownloadAll);
+  }, [handleDownloadAll, onDownloadAllReady]);
 
   const moveGallery = useCallback(
     (direction: -1 | 1) => {
@@ -231,7 +340,7 @@ export default function MessageImageGallery({
       {isImageGroup ? (
         <>
           <div
-            className={`grid max-w-85 gap-1 overflow-hidden rounded-xl ${
+            className={`grid w-full max-w-[min(80vw,22rem)] gap-0.5 overflow-hidden rounded-xl bg-background ${
               images.length === 2
                 ? "aspect-[4/3] grid-cols-2"
                 : images.length === 3
@@ -241,32 +350,28 @@ export default function MessageImageGallery({
           >
             {visibleImages.map((image, index) => {
               const isThreeImageLayout = images.length === 3;
-              const isAccessible = isMine || downloadedImageIds.has(image.id);
 
               return (
                 <div
                   key={image.id}
                   role="button"
-                  tabIndex={isAccessible ? 0 : -1}
+                  tabIndex={0}
                   aria-label={t2("viewImageN", {
                     current: index + 1,
                     total: images.length,
                   })}
                   onKeyDown={(event) => {
-                    if (
-                      isAccessible &&
-                      (event.key === "Enter" || event.key === " ")
-                    ) {
+                    if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
                       setActiveImageIndex(index);
                     }
                   }}
                   onClick={() => {
-                    if (isAccessible) setActiveImageIndex(index);
+                    setActiveImageIndex(index);
                   }}
-                  className={`group/image relative min-h-0 min-w-0 overflow-hidden bg-background ${
-                    isAccessible ? "cursor-zoom-in" : "cursor-not-allowed"
-                  } ${isThreeImageLayout && index === 0 ? "row-span-2" : ""}`}
+                  className={`group/image relative min-h-0 min-w-0 cursor-zoom-in overflow-hidden bg-background ${
+                    isThreeImageLayout && index === 0 ? "row-span-2" : ""
+                  }`}
                 >
                   {getImageUrl(image) ? (
                     <>
@@ -292,11 +397,19 @@ export default function MessageImageGallery({
                   )}
 
                   {index === 3 && remainingCount > 0 && (
-                    <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/55">
-                      <span className="text-2xl font-semibold text-white">
-                        +{remainingCount}
-                      </span>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setActiveImageIndex(index + 1);
+                      }}
+                      aria-label={t2("viewAdditionalImages", {
+                        count: remainingCount,
+                      })}
+                      className="absolute inset-0 z-20 flex cursor-pointer items-center justify-center bg-black/45 text-2xl font-semibold text-white"
+                    >
+                      +{remainingCount}
+                    </button>
                   )}
                 </div>
               );
@@ -309,6 +422,12 @@ export default function MessageImageGallery({
                 {caption}
               </p>
             </div>
+          )}
+
+          {downloadAllError && (
+            <p role="alert" className="px-3 pt-2 text-xs text-destructive">
+              {downloadAllError}
+            </p>
           )}
         </>
       ) : (
@@ -369,16 +488,20 @@ export default function MessageImageGallery({
             </span>
 
             <div className="flex items-center gap-2">
-              {images[activeImageIndex]?.attachment_url &&
+              {images[activeImageIndex] &&
+                getImageUrl(images[activeImageIndex]) &&
                 !isMine &&
                 !downloadedImageIds.has(images[activeImageIndex].id) && (
                   <button
                     type="button"
                     onClick={() => {
                       const selectedImage = images[activeImageIndex];
-                      if (selectedImage?.attachment_url) {
+                      const selectedImageUrl = selectedImage
+                        ? getImageUrl(selectedImage)
+                        : null;
+                      if (selectedImageUrl && selectedImage) {
                         void handleDownload(
-                          selectedImage.attachment_url,
+                          selectedImageUrl,
                           selectedImage.attachment_name,
                           selectedImage.id,
                         );
@@ -427,7 +550,11 @@ export default function MessageImageGallery({
                   images[activeImageIndex].attachment_name ||
                   `Image ${activeImageIndex + 1}`
                 }
-                className="max-h-full max-w-full select-none object-contain"
+                className={`max-h-full max-w-full select-none object-contain transition-all duration-300 ${
+                  !isMine && !downloadedImageIds.has(images[activeImageIndex].id)
+                    ? "scale-105 blur-md"
+                    : ""
+                }`}
               />
             ) : (
               <p className="text-sm text-white/70">Image is unavailable.</p>
@@ -449,13 +576,10 @@ export default function MessageImageGallery({
           {images.length > 1 && (
             <div className="flex shrink-0 justify-center gap-2 overflow-x-auto pb-1">
               {images.map((image, index) => {
-                const isAccessible = isMine || downloadedImageIds.has(image.id);
-
                 return (
                   <button
                     type="button"
                     key={image.id}
-                    disabled={!isAccessible}
                     aria-current={activeImageIndex === index}
                     onClick={() => setActiveImageIndex(index)}
                     aria-label={t2("showImageN", { current: index + 1 })}
@@ -463,9 +587,7 @@ export default function MessageImageGallery({
                       activeImageIndex === index
                         ? "border-white opacity-100"
                         : "border-transparent opacity-55 hover:opacity-100"
-                    } ${
-                      !isAccessible ? "cursor-not-allowed" : "cursor-pointer"
-                    }`}
+                    } cursor-pointer`}
                   >
                     {getImageUrl(image) && (
                       <Image
