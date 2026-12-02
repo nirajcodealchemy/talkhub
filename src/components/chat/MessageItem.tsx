@@ -262,6 +262,8 @@ export default function MessageItem({
                     >
                       {message.reply_to_message.message_type === "image"
                         ? "Photo"
+                        : message.reply_to_message.message_type === "video"
+                          ? "Video"
                         : message.reply_to_message.message_type === "sticker"
                           ? "Sticker"
                           : message.reply_to_message.content || "Attachment"}
@@ -281,6 +283,23 @@ export default function MessageItem({
                             className="h-12 w-12 shrink-0 rounded object-cover"
                           />
                         )}
+                    </div>
+                  )}
+
+                  {/* Replied video preview */}
+                  {message.reply_to_message.message_type === "video" && (
+                    <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded bg-black">
+                      {repliedMessage?.message_type === "video" &&
+                        repliedMessage.attachment_url && (
+                          <video
+                            src={repliedMessage.attachment_url}
+                            preload="metadata"
+                            muted
+                            className="h-full w-full object-cover"
+                            aria-label="Replied video preview"
+                          />
+                        )}
+                      <span className="absolute inset-0 flex items-center justify-center text-xs text-white">▶</span>
                     </div>
                   )}
 

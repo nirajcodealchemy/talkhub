@@ -311,21 +311,23 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   }
 
   // Send one non-image attachment.
-  async function handleAttachment(file: File) {
+  async function handleAttachment(file: File, replyToId?: string | null) {
     if (!selectedId || !file) return;
 
     try {
       await sendAttachment({
         conversationId: selectedId,
         file,
+        replyToId,
       });
     } catch (error) {
       console.error("Attachment upload failed:", error);
+      throw error;
     }
   }
 
   // Send multiple images as one group.
-  async function handleAttachments(files: File[], caption?: string) {
+  async function handleAttachments(files: File[], caption?: string, replyToId?: string | null) {
     if (!selectedId || files.length === 0) return;
 
     try {
@@ -333,9 +335,11 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
         conversationId: selectedId,
         files,
         caption,
+        replyToId,
       });
     } catch (error) {
       console.error("Image group upload failed:", error);
+      throw error;
     }
   }
 

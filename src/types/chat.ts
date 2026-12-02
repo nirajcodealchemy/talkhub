@@ -147,10 +147,10 @@ export type ChatWindowProps = {
   hasMoreMessages: boolean;
   replyTo: ChatMessage | null;
   conversation: ChatConversation;
-  onAttachment?: (file: File) => void;
+  onAttachment?: (file: File, replyToId?: string | null) => void | Promise<void>;
   onForward: (message: ChatMessage, groupMessages?: ChatMessage[]) => void;
   onReply: (message: ChatMessage | null) => void;
-  onAttachments?: (files: File[], caption?: string) => void;
+  onAttachments?: (files: File[], caption?: string, replyToId?: string | null) => void | Promise<void>;
   onSend: (
     message: string,
     replyToId?: string | null,
@@ -200,8 +200,8 @@ export type MessageInputProps = {
   onSuggestionApplied?: () => void;
   editingMessage: ChatMessage | null;
   onEditSubmit: (content: string) => Promise<void>;
-  onAttachment?: (file: File) => void | Promise<void>;
-  onAttachments?: (files: File[], caption?: string) => void;
+  onAttachment?: (file: File, replyToId?: string | null) => void | Promise<void>;
+  onAttachments?: (files: File[], caption?: string, replyToId?: string | null) => void | Promise<void>;
   onSend: (
     content: string,
     replyToId?: string | null,

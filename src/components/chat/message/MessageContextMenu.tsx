@@ -17,7 +17,11 @@ import {
   MoreVertical,
   FaceSlightlySmiling,
 } from "lucide-react";
-import { downloadAttachment, downloadAttachmentAs } from "./attachmentDownload";
+import {
+  downloadAttachment,
+  downloadAttachmentAs,
+  refreshAttachmentUrl,
+} from "./attachmentDownload";
 
 type Props = {
   isMine: boolean;
@@ -38,13 +42,13 @@ export default function MessageContextMenu({
   onEdit,
   onReply,
   message,
+  onReact,
   onDelete,
   onForward,
   isImageGroup,
   quickReactions,
   onDownloadGroup,
   onDownloadGroupAs,
-  onReact,
 }: Props) {
   const [isOpen, setIsOpen] = useState(false);
   const [copySuccess, setCopySuccess] = useState(false);
@@ -67,7 +71,7 @@ export default function MessageContextMenu({
 
   const isDeleted = message.is_deleted_for_everyone || message.deleted_for_me;
   const canDownloadAttachment =
-    (isImageGroup || !!message.attachment_url) &&
+    (isImageGroup || !!message.attachment_url || !!message.attachment_path) &&
     ["image", "file", "video", "audio"].includes(message.message_type ?? "");
 
   const t = useTranslations("screen.chat.MessageItem");
@@ -236,7 +240,8 @@ export default function MessageContextMenu({
   };
 
   const handleAttachmentDownload = async (saveAs: boolean) => {
-    if (!message.attachment_url || isDownloading) return;
+    if ((!message.attachment_url && !message.attachment_path) || isDownloading)
+      return;
 
     setIsOpen(false);
     setIsDownloading(true);
@@ -244,10 +249,15 @@ export default function MessageContextMenu({
 
     try {
       const filename = message.attachment_name || message.content || "File";
+      let url = message.attachment_url;
+      if (!url && message.attachment_path) {
+        url = await refreshAttachmentUrl(message.attachment_path);
+      }
+      if (!url) throw new Error("Attachment is unavailable.");
       if (saveAs) {
-        await downloadAttachmentAs(message.attachment_url, filename);
+        await downloadAttachmentAs(url, filename);
       } else {
-        await downloadAttachment(message.attachment_url, filename);
+        await downloadAttachment(url, filename);
       }
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") return;
@@ -343,7 +353,7 @@ export default function MessageContextMenu({
           <div
             ref={reactionPickerRef}
             className={`absolute bottom-full z-10000 mb-2 flex items-center gap-1 rounded-full border border-border bg-popover p-1.5 shadow-lg ${
-              isMine ? "left-0" : "right-0"
+              isMine ? "-left-3" : "right-0"
             }`}
           >
             {quickReactions.map((emoji) => (
@@ -431,6 +441,22 @@ export default function MessageContextMenu({
                     {t("downloadAs")}
                   </button>
                 </>
+              )}
+
+              {message.message_type === "video" && canDownloadAttachment && (
+                <button
+                  type="button"
+                  disabled={isDownloading}
+                  onClick={() => void handleAttachmentDownload(false)}
+                  className="flex w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-accent disabled:cursor-wait disabled:opacity-50"
+                >
+                  {isDownloading ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : (
+                    <Download size={16} />
+                  )}
+                  {t("download")}
+                </button>
               )}
 
               {!isMine && isImageGroup && (

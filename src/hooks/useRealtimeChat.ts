@@ -242,6 +242,8 @@ export function useRealtimeConversations(userId: string) {
                 | "file"
                 | "sticker"
                 | "gif"
+                | "video"
+                | "audio"
                 | "system";
               attachment_type: string | null;
               sticker_url: string | null;

@@ -461,10 +461,12 @@ export function useSendAttachment() {
       conversationId,
       file,
       caption = "",
+      replyToId = null,
     }: {
       conversationId: string;
       file: File;
       caption?: string;
+      replyToId?: string | null;
     }) => {
       const {
         data: { user },
@@ -495,6 +497,10 @@ export function useSendAttachment() {
       if (uploadError) throw uploadError;
 
       const isImage = file.type.startsWith("image/");
+      const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+      const isVideo = file.type.startsWith("video/") || ["mp4", "m4v", "mov", "webm", "ogv"].includes(extension);
+      const isAudio = file.type.startsWith("audio/") || ["mp3", "m4a", "aac", "wav", "ogg", "oga", "flac"].includes(extension);
+      const messageType = isImage ? "image" : isVideo ? "video" : isAudio ? "audio" : "file";
 
       const { data, error: insertError } = await supabase
         .from("messages")
@@ -502,7 +508,8 @@ export function useSendAttachment() {
           conversation_id: conversationId,
           sender_id: user.id,
           content: isImage ? caption.trim() : file.name,
-          message_type: isImage ? "image" : "file",
+          message_type: messageType,
+          reply_to_id: replyToId,
           attachment_path: filePath,
           attachment_name: file.name,
           attachment_type: file.type,
@@ -547,10 +554,12 @@ export function useSendImageGroup() {
       conversationId,
       files,
       caption = "",
+      replyToId = null,
     }: {
       conversationId: string;
       files: File[];
       caption?: string;
+      replyToId?: string | null;
     }) => {
       const {
         data: { user },
@@ -598,6 +607,7 @@ export function useSendImageGroup() {
               sender_id: user.id,
               content: index === 0 ? caption.trim() : "",
               message_type: "image",
+              reply_to_id: index === 0 ? replyToId : null,
               attachment_path: filePath,
               attachment_name: file.name,
               attachment_type: file.type,
@@ -965,7 +975,7 @@ export function useForwardMessage() {
               forwardedMessages.map(async (message) => {
                 let attachmentPath = message.attachment_path;
 
-                if (isImageGroup) {
+                if (attachmentPath) {
                   const sourcePath = attachmentPath;
                   if (!sourcePath) {
                     throw new Error(
@@ -973,9 +983,7 @@ export function useForwardMessage() {
                     );
                   }
 
-                  const safeFileName = (
-                    message.attachment_name || "image"
-                  ).replace(/[^a-zA-Z0-9._-]/g, "_");
+                  const safeFileName = (message.attachment_name || "attachment").replace(/[^a-zA-Z0-9._-]/g, "_");
                   attachmentPath = `${targetConversationId}/${user.id}/${crypto.randomUUID()}-${safeFileName}`;
 
                   const { error: copyError } = await supabase.storage

@@ -36,6 +36,7 @@ export default function MessageInput({
 }: MessageInputProps) {
   const [message, setMessage] = useState("");
   const [isSending, setIsSending] = useState(false);
+  const [sendError, setSendError] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [attachmentOpen, setAttachmentOpen] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
@@ -127,6 +128,7 @@ export default function MessageInput({
   // Reset input whenever the active conversation changes
   useEffect(() => {
     setMessage("");
+    setSendError("");
     setSelectedFiles([]);
     setSelectedSticker(null);
     setSelectedStickerType("sticker");
@@ -211,7 +213,7 @@ export default function MessageInput({
 
     const extension = file.name.split(".").pop()?.toLowerCase();
 
-    const isAllowedType = ALLOWED_FILE_TYPES.includes(file.type);
+    const isAllowedType = !file.type || ALLOWED_FILE_TYPES.includes(file.type);
     const isAllowedExtension =
       !!extension && ALLOWED_EXTENSIONS.includes(extension);
 
@@ -239,6 +241,7 @@ export default function MessageInput({
 
       return [...previous, ...uniqueFiles];
     });
+    setSendError("");
 
     setAttachmentOpen(false);
   };
@@ -279,6 +282,7 @@ export default function MessageInput({
       return;
 
     setIsSending(true);
+    setSendError("");
 
     try {
       const imageFiles = selectedFiles.filter((file) =>
@@ -295,14 +299,15 @@ export default function MessageInput({
       } else {
         // Keep existing image and file behavior when no sticker is selected.
         if (imageFiles.length > 0) {
-          await onAttachments?.(imageFiles, value);
+          await onAttachments?.(imageFiles, value, replyTo?.id);
         } else if (value) {
           await onSend(value, replyTo?.id);
         }
 
         for (const file of otherFiles) {
-          await onAttachment?.(file);
+          await onAttachment?.(file, replyTo?.id);
         }
+        if (selectedFiles.length > 0) onCancelReply?.();
       }
       // Hide suggestions after the first successful send
       setSuggestionsDismissed(true);
@@ -318,6 +323,7 @@ export default function MessageInput({
     } catch (error) {
       console.error("Message sending failed:", error);
       console.error("Error details:", JSON.stringify(error, null, 2));
+      setSendError(error instanceof Error ? error.message : "Unable to send attachment. Please try again.");
     } finally {
       setIsSending(false);
     }
@@ -587,7 +593,7 @@ export default function MessageInput({
               <input
                 ref={fileRef}
                 type="file"
-                accept=".jpg,.jpeg,.png,.gif,.webp,.zip,.pdf,.xls,.xlsx,.csv,.doc,.docx,.ppt,.pptx"
+                accept=".jpg,.jpeg,.png,.gif,.webp,.mp4,.m4v,.mov,.webm,.ogv,.mp3,.m4a,.aac,.wav,.ogg,.oga,.flac,.zip,.pdf,.xls,.xlsx,.csv,.doc,.docx,.ppt,.pptx"
                 multiple
                 className="hidden"
                 onChange={(e) => {
@@ -609,6 +615,8 @@ export default function MessageInput({
                   e.target.value = "";
                 }}
               />
+
+              {sendError && <p role="alert" className="max-w-64 text-xs text-destructive">{sendError}</p>}
 
               <button
                 type="button"

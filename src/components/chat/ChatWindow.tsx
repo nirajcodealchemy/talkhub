@@ -16,7 +16,6 @@ import { AICacheData, ChatMessage, ChatWindowProps } from "@/src/types";
 export default function ChatWindow({
   onSend,
   onBack,
-  onAtLatestChange,
   replyTo,
   onReply,
   onForward,
@@ -25,10 +24,11 @@ export default function ChatWindow({
   onAttachment,
   onAttachments,
   currentUserId,
-  onTypingMembersChange,
   isLoadingOlder,
   hasMoreMessages,
+  onAtLatestChange,
   isLoadingMessages,
+  onTypingMembersChange,
 }: ChatWindowProps) {
   const queryClient = useQueryClient();
 
@@ -47,12 +47,8 @@ export default function ChatWindow({
   const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(
     null,
   );
-  const {
-    isOtherUserTyping,
-    typingUserIds,
-    notifyTyping,
-    stopTyping,
-  } = useTypingIndicator(conversation.id, currentUserId);
+  const { isOtherUserTyping, typingUserIds, notifyTyping, stopTyping } =
+    useTypingIndicator(conversation.id, currentUserId);
   const typingMemberNames = useMemo(
     () =>
       typingUserIds
@@ -272,15 +268,15 @@ export default function ChatWindow({
           onLoadOlder={onLoadOlder}
           currentUserId={currentUserId}
           isLoadingOlder={isLoadingOlder}
-          isLoadingMessages={isLoadingMessages}
           messages={conversation.messages}
-          groupMembers={conversation.group_members}
           hasMoreMessages={hasMoreMessages}
           onEditMessage={handleEditRequest}
           isGroup={!!conversation.is_group}
+          onAtLatestChange={onAtLatestChange}
+          isLoadingMessages={isLoadingMessages}
           isOtherUserTyping={isOtherUserTyping}
           typingMemberNames={typingMemberNames}
-          onAtLatestChange={onAtLatestChange}
+          groupMembers={conversation.group_members}
         />
 
         {/* AI Result Panel */}
