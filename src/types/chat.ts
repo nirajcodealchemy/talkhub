@@ -11,6 +11,9 @@ export type MessageType =
   | undefined;
 
 export type ChatMessage = {
+  direction: string;
+  from_me: boolean;
+  is_own: boolean;
   id: string;
   content: string;
   sender_id: string;
@@ -147,10 +150,17 @@ export type ChatWindowProps = {
   hasMoreMessages: boolean;
   replyTo: ChatMessage | null;
   conversation: ChatConversation;
-  onAttachment?: (file: File, replyToId?: string | null) => void | Promise<void>;
+  onAttachment?: (
+    file: File,
+    replyToId?: string | null,
+  ) => void | Promise<void>;
   onForward: (message: ChatMessage, groupMessages?: ChatMessage[]) => void;
   onReply: (message: ChatMessage | null) => void;
-  onAttachments?: (files: File[], caption?: string, replyToId?: string | null) => void | Promise<void>;
+  onAttachments?: (
+    files: File[],
+    caption?: string,
+    replyToId?: string | null,
+  ) => void | Promise<void>;
   onSend: (
     message: string,
     replyToId?: string | null,
@@ -200,8 +210,15 @@ export type MessageInputProps = {
   onSuggestionApplied?: () => void;
   editingMessage: ChatMessage | null;
   onEditSubmit: (content: string) => Promise<void>;
-  onAttachment?: (file: File, replyToId?: string | null) => void | Promise<void>;
-  onAttachments?: (files: File[], caption?: string, replyToId?: string | null) => void | Promise<void>;
+  onAttachment?: (
+    file: File,
+    replyToId?: string | null,
+  ) => void | Promise<void>;
+  onAttachments?: (
+    files: File[],
+    caption?: string,
+    replyToId?: string | null,
+  ) => void | Promise<void>;
   onSend: (
     content: string,
     replyToId?: string | null,
@@ -219,6 +236,7 @@ export type MessageItemProps = {
   onReply: (message: ChatMessage) => void;
   onForward: (message: ChatMessage, groupMessages?: ChatMessage[]) => void;
   onEditRequest: (message: ChatMessage) => void;
+  onVideoFullscreenStart: () => void;
 };
 
 export type MessageListProps = {

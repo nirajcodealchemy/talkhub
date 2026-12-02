@@ -14,6 +14,7 @@ import {
 } from "@/src/types";
 import ForwardMessageModal from "@/src/components/modal/ForwardMessageModal";
 import {
+  useUsers,
   useMessages,
   useSendMessage,
   useConversations,
@@ -22,7 +23,6 @@ import {
   useSendImageGroup,
   useRealtimeMessages,
   useCreateDirectConversation,
-  useUsers,
 } from "@/src/hooks";
 
 export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
@@ -327,7 +327,11 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   }
 
   // Send multiple images as one group.
-  async function handleAttachments(files: File[], caption?: string, replyToId?: string | null) {
+  async function handleAttachments(
+    files: File[],
+    caption?: string,
+    replyToId?: string | null,
+  ) {
     if (!selectedId || files.length === 0) return;
 
     try {

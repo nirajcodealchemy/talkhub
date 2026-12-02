@@ -67,6 +67,8 @@ export default function MessageList({
   const shouldStickToBottomRef = useRef(true);
   const firstUnreadMessageIdRef = useRef<string | null>(null);
   const previousMessageIdsRef = useRef<Set<string>>(new Set());
+  const savedScrollTopRef = useRef(0);
+  const fullscreenActiveRef = useRef(false);
 
   const [newMessageCount, setNewMessageCount] = useState(0);
   const [showScrollToLatest, setShowScrollToLatest] = useState(false);
@@ -83,6 +85,38 @@ export default function MessageList({
         : typingMemberNames.length > 2
           ? t("severalMembersTyping")
           : null;
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      const container = scrollRef.current;
+
+      if (document.fullscreenElement) {
+        fullscreenActiveRef.current = true;
+        return;
+      }
+
+      // Fullscreen has closed. Restore the previous chat position.
+      if (!fullscreenActiveRef.current || !container) return;
+
+      requestAnimationFrame(() => {
+        const currentContainer = scrollRef.current;
+        if (!currentContainer) return;
+
+        currentContainer.scrollTop = savedScrollTopRef.current;
+
+        // Allow normal scroll behavior again after restoring the position.
+        requestAnimationFrame(() => {
+          fullscreenActiveRef.current = false;
+        });
+      });
+    };
+
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+
+    return () => {
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+    };
+  }, []);
   // Combine image rows belonging to the same group.
   const renderedMessages = useMemo(() => {
     const result: RenderMessage[] = [];
@@ -299,8 +333,13 @@ export default function MessageList({
 
     if (!content) return;
 
+    // const resizeObserver = new ResizeObserver(() => {
+    //   if (shouldStickToBottomRef.current) {
+    //     scrollToBottom();
+    //   }
+    // });
     const resizeObserver = new ResizeObserver(() => {
-      if (shouldStickToBottomRef.current) {
+      if (shouldStickToBottomRef.current && !fullscreenActiveRef.current) {
         scrollToBottom();
       }
     });
@@ -402,13 +441,19 @@ export default function MessageList({
 
     shouldStickToBottomRef.current = false;
   }
+  const saveScrollPositionBeforeFullscreen = () => {
+    const container = scrollRef.current;
+    if (!container) return;
+
+    savedScrollTopRef.current = container.scrollTop;
+  };
 
   return (
     <div className="relative min-h-0 flex-1">
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="h-full min-h-0 overflow-y-clip chat-scrollbar bg-muted px-5 py-5 sm:px-3"
+        className={`h-full min-h-0 overflow-y-clip chat-scrollbar bg-muted px-5 py-5 sm:px-3`}
       >
         <div
           ref={contentRef}
@@ -474,6 +519,9 @@ export default function MessageList({
                       onEditRequest={onEditMessage}
                       onReply={onReply}
                       onForward={onForward}
+                      onVideoFullscreenStart={
+                        saveScrollPositionBeforeFullscreen
+                      }
                     />
                   </div>
                 );

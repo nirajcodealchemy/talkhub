@@ -30,6 +30,7 @@ export default function MessageItem({
   onEditRequest,
   onReply,
   onForward,
+  onVideoFullscreenStart,
 }: MessageItemProps) {
   const locale = useLocale();
   const [deleteError, setDeleteError] = useState("");
@@ -44,10 +45,7 @@ export default function MessageItem({
   const downloadAllImagesRef = useRef<(() => Promise<void>) | null>(null);
   const downloadAllImagesAsRef = useRef<(() => Promise<void>) | null>(null);
   const registerDownloadAll = useCallback(
-    (
-      downloadAll: () => Promise<void>,
-      downloadAllAs: () => Promise<void>,
-    ) => {
+    (downloadAll: () => Promise<void>, downloadAllAs: () => Promise<void>) => {
       downloadAllImagesRef.current = downloadAll;
       downloadAllImagesAsRef.current = downloadAllAs;
     },
@@ -200,16 +198,16 @@ export default function MessageItem({
 
         {/* Message bubble */}
         <div
-          className={`relative rounded-[18px] shadow-sm ${
+          className={`relative shadow-sm ${
             isMine
               ? "bg-chart-4 text-primary-foreground"
               : "bg-conversation-item-bg text-foreground"
           } ${
-            message.message_type === "image"
+            ["image", "video", "audio"].includes(message.message_type || "")
               ? isImageGroup
-                ? "px-1 py-1"
-                : "px-1 pb-2 pt-1"
-              : "px-4 py-2.5"
+                ? "px-1 py-1 rounded-[12px]"
+                : "px-1 pb-2 pt-1 rounded-[12px]"
+              : "px-4 py-2.5 rounded-[18px]"
           }`}
         >
           {/* Group sender name */}
@@ -264,9 +262,9 @@ export default function MessageItem({
                         ? "Photo"
                         : message.reply_to_message.message_type === "video"
                           ? "Video"
-                        : message.reply_to_message.message_type === "sticker"
-                          ? "Sticker"
-                          : message.reply_to_message.content || "Attachment"}
+                          : message.reply_to_message.message_type === "sticker"
+                            ? "Sticker"
+                            : message.reply_to_message.content || "Attachment"}
                     </p>
                   </div>
 
@@ -299,7 +297,9 @@ export default function MessageItem({
                             aria-label="Replied video preview"
                           />
                         )}
-                      <span className="absolute inset-0 flex items-center justify-center text-xs text-white">▶</span>
+                      <span className="absolute inset-0 flex items-center justify-center text-xs text-white">
+                        ▶
+                      </span>
                     </div>
                   )}
 
@@ -363,7 +363,11 @@ export default function MessageItem({
 
               {(message.message_type === "video" ||
                 message.message_type === "audio") && (
-                <MessageMediaPreview message={message} />
+                <MessageMediaPreview
+                  message={message}
+                  isMine={isMine}
+                  onVideoFullscreenStart={onVideoFullscreenStart}
+                />
               )}
 
               {/* File attachment */}

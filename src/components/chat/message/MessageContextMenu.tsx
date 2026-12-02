@@ -323,6 +323,8 @@ export default function MessageContextMenu({
 
         {message.message_type !== "image" &&
           message.message_type !== "sticker" &&
+          message.message_type !== "video" &&
+          message.message_type !== "audio" &&
           message.message_type !== "gif" && (
             <button
               type="button"
@@ -443,21 +445,22 @@ export default function MessageContextMenu({
                 </>
               )}
 
-              {message.message_type === "video" && canDownloadAttachment && (
-                <button
-                  type="button"
-                  disabled={isDownloading}
-                  onClick={() => void handleAttachmentDownload(false)}
-                  className="flex w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-accent disabled:cursor-wait disabled:opacity-50"
-                >
-                  {isDownloading ? (
-                    <Loader2 size={16} className="animate-spin" />
-                  ) : (
-                    <Download size={16} />
-                  )}
-                  {t("download")}
-                </button>
-              )}
+              {["video", "audio"].includes(message.message_type ?? "") &&
+                canDownloadAttachment && (
+                  <button
+                    type="button"
+                    disabled={isDownloading}
+                    onClick={() => void handleAttachmentDownload(false)}
+                    className="flex w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-accent disabled:cursor-wait disabled:opacity-50"
+                  >
+                    {isDownloading ? (
+                      <Loader2 size={16} className="animate-spin" />
+                    ) : (
+                      <Download size={16} />
+                    )}
+                    {isDownloading ? t("downloading") : t("download")}
+                  </button>
+                )}
 
               {!isMine && isImageGroup && (
                 <button
