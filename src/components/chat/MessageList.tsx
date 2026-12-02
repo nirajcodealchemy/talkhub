@@ -102,10 +102,7 @@ export default function MessageList({
         return;
       }
 
-      if (
-        message.message_type === "image" &&
-        message.is_deleted_for_everyone
-      ) {
+      if (message.message_type === "image" && message.is_deleted_for_everyone) {
         const deletedGroupId = message.media_group_id;
         if (deletedGroupId) {
           if (processedGroups.has(deletedGroupId)) return;
@@ -351,10 +348,7 @@ export default function MessageList({
 
     if (isLoadingOlder || !hasMoreMessages) return;
 
-    if (
-      container.scrollTop <= 80 &&
-      !scrollAnchorRef.current
-    ) {
+    if (container.scrollTop <= 80 && !scrollAnchorRef.current) {
       const containerRect = container.getBoundingClientRect();
       const visibleMessage = Array.from(
         container.querySelectorAll<HTMLElement>('[id^="message-"]'),

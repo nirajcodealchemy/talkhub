@@ -200,37 +200,39 @@ export default function MessageImageGallery({
       throw new Error("This image group is empty.");
     }
 
-      const zip = new JSZip();
-      const usedNames = new Set<string>();
+    const zip = new JSZip();
+    const usedNames = new Set<string>();
 
-      for (const [index, image] of uniqueImages.entries()) {
-        const filename = getUniqueArchiveFilename(image, index, usedNames);
-        const originalUrl = getImageUrl(image);
-        let blob: Blob;
+    for (const [index, image] of uniqueImages.entries()) {
+      const filename = getUniqueArchiveFilename(image, index, usedNames);
+      const originalUrl = getImageUrl(image);
+      let blob: Blob;
 
-        try {
-          if (!originalUrl) throw new Error("Original image URL is unavailable.");
-          blob = await fetchAttachmentBlob(originalUrl);
-        } catch (error) {
-          if (!image.attachment_path) {
-            throw new Error(`${filename}: ${error instanceof Error ? error.message : "Download failed."}`);
-          }
-
-          const refreshedUrl = await refreshAttachmentUrl(image.attachment_path);
-          setRefreshedUrls((current) => ({
-            ...current,
-            [image.id]: refreshedUrl,
-          }));
-          blob = await fetchAttachmentBlob(refreshedUrl);
+      try {
+        if (!originalUrl) throw new Error("Original image URL is unavailable.");
+        blob = await fetchAttachmentBlob(originalUrl);
+      } catch (error) {
+        if (!image.attachment_path) {
+          throw new Error(
+            `${filename}: ${error instanceof Error ? error.message : "Download failed."}`,
+          );
         }
 
-        zip.file(filename, blob, { compression: "STORE" });
+        const refreshedUrl = await refreshAttachmentUrl(image.attachment_path);
+        setRefreshedUrls((current) => ({
+          ...current,
+          [image.id]: refreshedUrl,
+        }));
+        blob = await fetchAttachmentBlob(refreshedUrl);
       }
 
-      const zipBlob = await zip.generateAsync({
-        type: "blob",
-        compression: "STORE",
-      });
+      zip.file(filename, blob, { compression: "STORE" });
+    }
+
+    const zipBlob = await zip.generateAsync({
+      type: "blob",
+      compression: "STORE",
+    });
     return {
       blob: zipBlob,
       images: uniqueImages,
@@ -282,11 +284,13 @@ export default function MessageImageGallery({
     setIsDownloadingAll(true);
 
     try {
-      const fileHandle = fileHandlePromise
-        ? await fileHandlePromise
-        : null;
+      const fileHandle = fileHandlePromise ? await fileHandlePromise : null;
       const archive = await createImageArchive();
-      await saveBlobAs(archive.blob, filename, fileHandle ? Promise.resolve(fileHandle) : null);
+      await saveBlobAs(
+        archive.blob,
+        filename,
+        fileHandle ? Promise.resolve(fileHandle) : null,
+      );
     } finally {
       setIsDownloadingAll(false);
     }

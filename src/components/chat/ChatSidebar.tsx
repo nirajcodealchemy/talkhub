@@ -5,7 +5,7 @@ import UserListItem from "./UserListItem";
 import { useRouter } from "next/navigation";
 import type { ChatConversation, ChatSideBarProps } from "@/src/types";
 import { formatMessageTime } from "@/src/utils";
-import { useLogout, useUsers } from "@/src/hooks";
+import { useLogout } from "@/src/hooks";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -101,7 +101,9 @@ export default function ChatSidebar({
   onStartChat,
   conversations,
   currentUserId,
-  typingMembers,
+  users,
+  areUsersLoading,
+  usersFailed,
 }: ChatSideBarProps) {
   const t = useTranslations("screen.chat.ChatSidebar");
   const locale = useLocale();
@@ -117,12 +119,6 @@ export default function ChatSidebar({
   const [openingUserId, setOpeningUserId] = useState<string | null>(null);
 
   const menuRef = useRef<HTMLDivElement>(null);
-
-  const {
-    data: users = [],
-    isLoading: areUsersLoading,
-    isError: usersFailed,
-  } = useUsers(currentUserId ?? "");
 
   // Close menu when clicking outside.
   useEffect(() => {

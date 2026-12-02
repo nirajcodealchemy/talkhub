@@ -921,13 +921,28 @@ export function useForwardMessage() {
     mutationFn: async ({
       targetConversationIds,
       originalMessage,
+      originalMessages,
     }: {
       targetConversationIds: string[];
       originalMessage: ChatMessage;
+      originalMessages?: ChatMessage[];
     }) => {
       const uniqueConversationIds = [...new Set(targetConversationIds)];
+      const forwardedMessages = [
+        ...new Map(
+          (originalMessages?.length ? originalMessages : [originalMessage]).map(
+            (message) => [message.id, message],
+          ),
+        ).values(),
+      ];
       if (uniqueConversationIds.length === 0) {
         throw new Error("Select at least one conversation to forward to.");
+      }
+      if (
+        forwardedMessages.length > 1 &&
+        !forwardedMessages.every((message) => message.message_type === "image")
+      ) {
+        throw new Error("Only image messages can be forwarded as a group.");
       }
 
       const {
@@ -939,24 +954,88 @@ export function useForwardMessage() {
         throw new Error("You must be logged in to forward messages.");
       }
 
-      const { error } = await supabase
-        .from("messages")
-        .insert(
-          uniqueConversationIds.map((targetConversationId) => ({
-            conversation_id: targetConversationId,
-            sender_id: user.id,
-            content: originalMessage.content,
-            message_type: originalMessage.message_type ?? "text",
-            sticker_url: originalMessage.sticker_url ?? null,
-            forwarded_from_id: originalMessage.id,
-            attachment_path: originalMessage.attachment_path,
-            attachment_name: originalMessage.attachment_name,
-            attachment_type: originalMessage.attachment_type,
-            attachment_size: originalMessage.attachment_size,
-          })),
+      const isImageGroup = forwardedMessages.length > 1;
+      const copiedPaths: string[] = [];
+
+      try {
+        const targetRowsResults = await Promise.allSettled(
+          uniqueConversationIds.map(async (targetConversationId) => {
+            const mediaGroupId = isImageGroup ? crypto.randomUUID() : null;
+            const imageRows = await Promise.allSettled(
+              forwardedMessages.map(async (message) => {
+                let attachmentPath = message.attachment_path;
+
+                if (isImageGroup) {
+                  const sourcePath = attachmentPath;
+                  if (!sourcePath) {
+                    throw new Error(
+                      `The original file for ${message.attachment_name || "an image"} is unavailable.`,
+                    );
+                  }
+
+                  const safeFileName = (
+                    message.attachment_name || "image"
+                  ).replace(/[^a-zA-Z0-9._-]/g, "_");
+                  attachmentPath = `${targetConversationId}/${user.id}/${crypto.randomUUID()}-${safeFileName}`;
+
+                  const { error: copyError } = await supabase.storage
+                    .from("chat-attachments")
+                    .copy(sourcePath, attachmentPath);
+
+                  if (copyError) throw copyError;
+                  copiedPaths.push(attachmentPath);
+                }
+
+                return {
+                  conversation_id: targetConversationId,
+                  sender_id: user.id,
+                  content: message.content,
+                  message_type: message.message_type ?? "text",
+                  sticker_url: message.sticker_url ?? null,
+                  forwarded_from_id: message.id,
+                  attachment_path: attachmentPath,
+                  attachment_name: message.attachment_name,
+                  attachment_type: message.attachment_type,
+                  attachment_size: message.attachment_size,
+                  ...(isImageGroup ? { media_group_id: mediaGroupId } : {}),
+                };
+              }),
+            );
+
+            const failedCopy = imageRows.find(
+              (result) => result.status === "rejected",
+            );
+            if (failedCopy?.status === "rejected") throw failedCopy.reason;
+
+            return imageRows.map((result) =>
+              result.status === "fulfilled" ? result.value : null,
+            );
+          }),
         );
 
-      if (error) throw error;
+        const failedTarget = targetRowsResults.find(
+          (result) => result.status === "rejected",
+        );
+        if (failedTarget?.status === "rejected") throw failedTarget.reason;
+
+        const rows = targetRowsResults.flatMap((result) =>
+          result.status === "fulfilled"
+            ? result.value.filter((row) => row !== null)
+            : [],
+        );
+        const { error } = await supabase.from("messages").insert(rows);
+        if (error) throw error;
+      } catch (error) {
+        if (copiedPaths.length > 0) {
+          const { error: cleanupError } = await supabase.storage
+            .from("chat-attachments")
+            .remove(copiedPaths);
+          if (cleanupError) {
+            console.error("Forwarded image cleanup failed:", cleanupError);
+          }
+        }
+        throw error;
+      }
 
       return uniqueConversationIds;
     },

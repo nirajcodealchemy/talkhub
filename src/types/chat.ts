@@ -130,6 +130,9 @@ export type ChatSideBarProps = {
   currentUserId?: string;
   onSelect: (id: string) => void;
   conversations: ChatConversation[];
+  users: ChatUser[];
+  areUsersLoading: boolean;
+  usersFailed: boolean;
   onStartChat?: (userId: string) => void | Promise<void>;
   typingMembers?: { conversationId: string; names: string[] } | null;
 };
@@ -258,6 +261,15 @@ export type ChatUser = {
   username: string | null;
   full_name: string | null;
   avatar_url: string | null;
+};
+
+export type ForwardRecipient = {
+  id: string;
+  name: string;
+  avatarUrl: string | null;
+  kind: "user" | "group";
+  userId?: string;
+  conversationId?: string;
 };
 
 export type AttachmentPreviewListProps = {

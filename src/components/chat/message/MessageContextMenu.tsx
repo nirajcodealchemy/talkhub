@@ -415,17 +415,8 @@ export default function MessageContextMenu({
               style={{ top: position.top, left: position.left }}
               className="fixed z-9999 w-44 overflow-hidden rounded-lg border border-border bg-popover p-1 shadow-xl"
             >
-              {canDownloadAttachment && (
+              {!isMine && canDownloadAttachment && (
                 <>
-                  {/* <button
-                    type="button"
-                    disabled={isDownloading}
-                    onClick={() => void handleAttachmentDownload(false)}
-                    className="flex w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-accent disabled:cursor-wait disabled:opacity-50"
-                  >
-                    {isDownloading ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
-                    {isDownloading ? t("downloading") : t("download")}
-                  </button> */}
                   <button
                     type="button"
                     disabled={isDownloading}

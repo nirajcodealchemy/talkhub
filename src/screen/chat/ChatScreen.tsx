@@ -6,7 +6,12 @@ import { useTranslations } from "next-intl";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChatSidebar, ChatWindow, MessageIcon } from "@/src/components";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChatConversation, ChatMessage, ChatScreenProps } from "@/src/types";
+import {
+  ChatConversation,
+  ChatMessage,
+  ChatScreenProps,
+  ForwardRecipient,
+} from "@/src/types";
 import ForwardMessageModal from "@/src/components/modal/ForwardMessageModal";
 import {
   useMessages,
@@ -17,6 +22,7 @@ import {
   useSendImageGroup,
   useRealtimeMessages,
   useCreateDirectConversation,
+  useUsers,
 } from "@/src/hooks";
 
 export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
@@ -35,10 +41,16 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   const {
     data: dbConversations,
     isLoading,
+    isError: conversationsFailed,
     refetch: refetchConversations,
   } = useConversations(currentUserId);
 
   const conversations = (dbConversations ?? []) as ChatConversation[];
+  const {
+    data: users = [],
+    isLoading: areUsersLoading,
+    isError: usersFailed,
+  } = useUsers(currentUserId);
 
   const { mutateAsync: sendMessage } = useSendMessage(currentUserId);
   const { mutateAsync: sendAttachment } = useSendAttachment();
@@ -347,17 +359,34 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   };
 
   const handleForwardMessage = async (
-    targetConversationIds: string[],
+    recipients: ForwardRecipient[],
     message: ChatMessage,
   ) => {
     try {
+      const createdDirectConversation = recipients.some(
+        (recipient) => recipient.kind === "user" && !recipient.conversationId,
+      );
+      const targetConversationIds = await Promise.all(
+        recipients.map((recipient) => {
+          if (recipient.conversationId) return recipient.conversationId;
+          if (recipient.kind === "user" && recipient.userId) {
+            return createDirectConversation(recipient.userId);
+          }
+          throw new Error("The selected recipient is unavailable.");
+        }),
+      );
+
       await forwardMessage({
         targetConversationIds,
         originalMessage: message,
         originalMessages: groupMessagesToForward ?? [message],
       });
 
-      if (targetConversationIds.length === 1) {
+      if (createdDirectConversation) {
+        await refetchConversations();
+      }
+
+      if (recipients.length === 1) {
         handleSelect(targetConversationIds[0]);
       }
 
@@ -379,6 +408,9 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
           selectedId={selectedId}
           onSelect={handleSelect}
           conversations={conversations}
+          users={users}
+          areUsersLoading={areUsersLoading}
+          usersFailed={usersFailed}
           currentUserId={currentUserId}
           onStartChat={handleStartChat}
           typingMembers={typingMembers}
@@ -434,7 +466,10 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
       <ForwardMessageModal
         message={messageToForward}
         conversations={conversations}
-        currentConversationId={selectedId}
+        users={users}
+        currentUserId={currentUserId}
+        isLoadingRecipients={isLoading || areUsersLoading}
+        recipientsFailed={conversationsFailed || usersFailed}
         isForwarding={isForwarding}
         onClose={() => {
           setMessageToForward(null);

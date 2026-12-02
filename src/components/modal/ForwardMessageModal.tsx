@@ -1,18 +1,26 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Check, Search, Send, Users, X } from "lucide-react";
-import type { ChatConversation, ChatMessage } from "@/src/types";
+import { Check, Loader2, Search, Send, Users, X } from "lucide-react";
+import type {
+  ChatConversation,
+  ChatMessage,
+  ChatUser,
+  ForwardRecipient,
+} from "@/src/types";
 import Image from "next/image";
 
 type ForwardMessageModalProps = {
   message: ChatMessage | null;
   conversations: ChatConversation[];
-  currentConversationId: string;
+  users: ChatUser[];
+  currentUserId: string;
+  isLoadingRecipients: boolean;
+  recipientsFailed: boolean;
   isForwarding: boolean;
   onClose: () => void;
   onForward: (
-    targetConversationIds: string[],
+    recipients: ForwardRecipient[],
     message: ChatMessage,
   ) => Promise<void>;
 };
@@ -20,7 +28,10 @@ type ForwardMessageModalProps = {
 export default function ForwardMessageModal({
   message,
   conversations,
-  currentConversationId,
+  users,
+  currentUserId,
+  isLoadingRecipients,
+  recipientsFailed,
   isForwarding,
   onClose,
   onForward,
@@ -36,15 +47,82 @@ export default function ForwardMessageModal({
     setSelectedConversationIds([]);
   }, [message?.id]);
 
-  const availableConversations = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
+  const recipientOptions = useMemo(() => {
+    const directConversationByUserId = new Map<string, ChatConversation>();
+    for (const conversation of conversations) {
+      if (
+        !conversation.is_group &&
+        conversation.other_user_id &&
+        !directConversationByUserId.has(conversation.other_user_id)
+      ) {
+        directConversationByUserId.set(
+          conversation.other_user_id,
+          conversation,
+        );
+      }
+    }
 
-    return conversations.filter((conversation) => {
-      // if (conversation.id === currentConversationId) return false;
-
-      return !query || conversation.name?.toLowerCase().includes(query);
+    const uniqueGroups = new Map<string, ChatConversation>();
+    conversations.forEach((conversation) => {
+      if (conversation.is_group && !uniqueGroups.has(conversation.id)) {
+        uniqueGroups.set(conversation.id, conversation);
+      }
     });
-  }, [conversations, currentConversationId, searchQuery]);
+
+    const groupRecipients: (ForwardRecipient & {
+      timestamp: number;
+      searchText: string;
+    })[] =
+      Array.from(uniqueGroups.values())
+        .map((conversation) => ({
+          id: `conversation:${conversation.id}`,
+          kind: "group",
+          conversationId: conversation.id,
+          name: conversation.name || "Group",
+          avatarUrl: conversation.avatar_url ?? null,
+          searchText: (conversation.name || "Group").toLowerCase(),
+          timestamp: conversation.last_message_timestamp
+            ? new Date(conversation.last_message_timestamp).getTime()
+            : 0,
+        }));
+
+    const uniqueUsers = new Map<string, ChatUser>();
+    users.forEach((user) => {
+      if (user.id !== currentUserId && !uniqueUsers.has(user.id)) {
+        uniqueUsers.set(user.id, user);
+      }
+    });
+
+    const userRecipients: (ForwardRecipient & {
+      timestamp: number;
+      searchText: string;
+    })[] = Array.from(uniqueUsers.values()).map((user) => {
+      const directConversation = directConversationByUserId.get(user.id);
+      return {
+        id: `user:${user.id}`,
+        kind: "user",
+        userId: user.id,
+        conversationId: directConversation?.id,
+        name: user.full_name?.trim() || user.username || "User",
+        avatarUrl: user.avatar_url,
+        searchText: `${user.full_name ?? ""} ${user.username ?? ""}`.toLowerCase(),
+        timestamp: directConversation?.last_message_timestamp
+          ? new Date(directConversation.last_message_timestamp).getTime()
+          : 0,
+      };
+    });
+
+    return [...groupRecipients, ...userRecipients].sort(
+      (first, second) => second.timestamp - first.timestamp,
+    );
+  }, [conversations, currentUserId, users]);
+
+  const filteredRecipients = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return recipientOptions.filter(
+      (recipient) => !query || recipient.searchText.includes(query),
+    );
+  }, [recipientOptions, searchQuery]);
 
   if (!message) return null;
 
@@ -59,7 +137,10 @@ export default function ForwardMessageModal({
   const handleForward = async () => {
     if (selectedConversationIds.length === 0 || isForwarding) return;
 
-    await onForward(selectedConversationIds, message);
+    const selectedRecipients = recipientOptions.filter((recipient) =>
+      selectedConversationIds.includes(recipient.id),
+    );
+    await onForward(selectedRecipients, message);
   };
 
   const handleCancel = () => {
@@ -125,35 +206,57 @@ export default function ForwardMessageModal({
             </div>
 
             {/* Conversation Results */}
+            {isLoadingRecipients && recipientOptions.length > 0 && (
+              <p className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Loading more recipients...
+              </p>
+            )}
+            {recipientsFailed && recipientOptions.length > 0 && (
+              <p role="alert" className="mt-2 text-xs text-destructive">
+                Some recipients could not be loaded.
+              </p>
+            )}
             <div className="chat-scrollbar mt-2 max-h-60 overflow-y-auto overscroll-contain rounded-lg border border-border">
-              {availableConversations.length === 0 ? (
+              {isLoadingRecipients && recipientOptions.length === 0 ? (
+                <div className="flex items-center justify-center gap-2 p-4 text-xs text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Loading recipients...
+                </div>
+              ) : recipientsFailed && recipientOptions.length === 0 ? (
+                <p role="alert" className="p-4 text-center text-xs text-destructive">
+                  Unable to load recipients. Please try again.
+                </p>
+              ) : filteredRecipients.length === 0 ? (
                 <p className="p-4 text-center text-xs text-muted-foreground">
-                  No conversations found
+                  {recipientOptions.length > 0 || searchQuery.trim()
+                    ? "No recipients found"
+                    : "No users or groups available"}
                 </p>
               ) : (
-                availableConversations.map((conversation) => {
+                filteredRecipients.map((recipient) => {
                   const isSelected = selectedConversationIds.includes(
-                    conversation.id,
+                    recipient.id,
                   );
 
                   return (
                     <div
-                      key={conversation.id}
+                      key={recipient.id}
                       role="checkbox"
                       aria-checked={isSelected}
                       tabIndex={0}
-                      onClick={() => toggleConversation(conversation.id)}
+                      onClick={() => toggleConversation(recipient.id)}
                       onKeyDown={(event) => {
                         if (event.key === "Enter" || event.key === " ") {
                           event.preventDefault();
-                          toggleConversation(conversation.id);
+                          toggleConversation(recipient.id);
                         }
                       }}
                       className="flex cursor-pointer items-center gap-3 border-b border-border p-3 last:border-0 hover:bg-accent"
                     >
-                      {conversation.avatar_url ? (
+                      {recipient.avatarUrl ? (
                         <Image
-                          src={conversation.avatar_url ?? ""}
+                          src={recipient.avatarUrl}
                           alt=""
                           className="flex h-9 w-9 rounded-full"
                           width={36}
@@ -161,13 +264,13 @@ export default function ForwardMessageModal({
                         />
                       ) : (
                         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-chart-4/10 text-sm font-semibold text-chart-4">
-                          {conversation.name?.trim().charAt(0).toUpperCase() ||
+                          {recipient.name.trim().charAt(0).toUpperCase() ||
                             "?"}
                         </div>
                       )}
 
                       <p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-                        {conversation.name}
+                        {recipient.name}
                       </p>
 
                       <div
