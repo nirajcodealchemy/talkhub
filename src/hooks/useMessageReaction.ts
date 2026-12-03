@@ -77,6 +77,19 @@ export function applyMessageReactionChange(
   return buildMessageReactionData(reactions, current.userId);
 }
 
+export function isMessageReactionChangeNew(
+  current: MessageReactionData,
+  reaction: MessageReactionRow,
+  isDelete: boolean,
+) {
+  const existing = current.reactions.find(
+    (item) => item.user_id === reaction.user_id,
+  );
+
+  if (isDelete) return existing?.emoji === reaction.emoji;
+  return existing?.emoji !== reaction.emoji;
+}
+
 export function useSaveMessageReaction(
   currentUserId: string,
   messageId: string,

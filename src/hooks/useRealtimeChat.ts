@@ -14,6 +14,7 @@ import {
 import {
   applyMessageReactionChange,
   ensureMessageReactionCache,
+  isMessageReactionChangeNew,
   type MessageReactionData,
   type MessageReactionRow,
 } from "./useMessageReaction";
@@ -351,16 +352,23 @@ export function useRealtimeConversations(userId: string) {
               reaction.message_id,
               userId,
             );
-            queryClient.setQueryData<MessageReactionData>(reactionKey, (current) =>
-              current
-                ? applyMessageReactionChange(current, reaction, isDelete)
-                : current,
+            let changed = false;
+            queryClient.setQueryData<MessageReactionData>(
+              reactionKey,
+              (current) => {
+                if (!current) return current;
+                changed = isMessageReactionChangeNew(
+                  current,
+                  reaction,
+                  isDelete,
+                );
+                return changed
+                  ? applyMessageReactionChange(current, reaction, isDelete)
+                  : current;
+              },
             );
 
-            if (
-              reaction.user_id === userId &&
-              queryClient.isMutating({ mutationKey: ["save-message-reaction", userId] }) === 0
-            ) {
+            if (reaction.user_id === userId && changed) {
               void queryClient.invalidateQueries({
                 queryKey: ["my-top-reactions", userId],
                 exact: true,
