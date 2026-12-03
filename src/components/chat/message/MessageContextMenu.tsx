@@ -29,7 +29,7 @@ type Props = {
   message: ChatMessage;
   onDelete: () => void;
   onReply?: () => void;
-  isImageGroup: boolean;
+  isMediaGroup: boolean;
   onForward?: () => void;
   quickReactions: string[];
   onReact: (emoji: string) => void;
@@ -45,7 +45,7 @@ export default function MessageContextMenu({
   onReact,
   onDelete,
   onForward,
-  isImageGroup,
+  isMediaGroup,
   quickReactions,
   onDownloadGroup,
   onDownloadGroupAs,
@@ -71,7 +71,7 @@ export default function MessageContextMenu({
 
   const isDeleted = message.is_deleted_for_everyone || message.deleted_for_me;
   const canDownloadAttachment =
-    (isImageGroup || !!message.attachment_url || !!message.attachment_path) &&
+    (isMediaGroup || !!message.attachment_url || !!message.attachment_path) &&
     ["image", "file", "video", "audio"].includes(message.message_type ?? "");
 
   const t = useTranslations("screen.chat.MessageItem");
@@ -158,10 +158,10 @@ export default function MessageContextMenu({
 
     const menuWidth = 176;
     const menuHeight = canDownloadAttachment
-      ? isImageGroup
+      ? isMediaGroup
         ? 260
         : 220
-      : isImageGroup && !isMine
+      : isMediaGroup && !isMine
         ? 160
         : 120;
 
@@ -433,7 +433,7 @@ export default function MessageContextMenu({
                     type="button"
                     disabled={isDownloading}
                     onClick={() =>
-                      isImageGroup
+                      isMediaGroup
                         ? void handleGroupDownloadAs()
                         : void handleAttachmentDownload(true)
                     }
@@ -446,7 +446,7 @@ export default function MessageContextMenu({
               )}
 
               {["video", "audio"].includes(message.message_type ?? "") &&
-                canDownloadAttachment && (
+                canDownloadAttachment && !isMediaGroup && (
                   <button
                     type="button"
                     disabled={isDownloading}
@@ -462,7 +462,7 @@ export default function MessageContextMenu({
                   </button>
                 )}
 
-              {!isMine && isImageGroup && (
+              {!isMine && isMediaGroup && (
                 <button
                   type="button"
                   disabled={isDownloading}

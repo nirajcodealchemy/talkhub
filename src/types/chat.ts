@@ -113,10 +113,6 @@ export type MessageImageGalleryProps = {
   isMine: boolean;
   message: ChatMessage;
   groupMessages?: ChatMessage[];
-  onDownloadAllReady?: (
-    downloadAll: () => Promise<void>,
-    downloadAllAs: () => Promise<void>,
-  ) => void;
   onRequestDeleteImage?: (imageId: string) => void;
 };
 

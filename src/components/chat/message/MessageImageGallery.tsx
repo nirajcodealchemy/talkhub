@@ -1,7 +1,6 @@
 "use client";
 
 import Image from "next/image";
-import JSZip from "jszip";
 import { useTranslations } from "next-intl";
 import { formatFileSize } from "@/src/utils";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -15,11 +14,7 @@ import {
 } from "lucide-react";
 import type { ChatMessage, MessageImageGalleryProps } from "@/src/types";
 import {
-  downloadBlob,
-  fetchAttachmentBlob,
   refreshAttachmentUrl,
-  requestSaveFileHandle,
-  saveBlobAs,
 } from "./attachmentDownload";
 import {
   downloadMediaForViewing,
@@ -28,17 +23,6 @@ import {
   hydrateDownloadedMedia,
   useAttachmentMediaStates,
 } from "./mediaDownload";
-
-const IMAGE_TYPE_EXTENSIONS: Record<string, string> = {
-  "image/jpeg": ".jpg",
-  "image/jpg": ".jpg",
-  "image/png": ".png",
-  "image/gif": ".gif",
-  "image/webp": ".webp",
-  "image/heic": ".heic",
-  "image/heif": ".heif",
-  "image/avif": ".avif",
-};
 
 function isImageAttachment(message: ChatMessage) {
   return (
@@ -51,47 +35,16 @@ function isImageAttachment(message: ChatMessage) {
   );
 }
 
-function getUniqueArchiveFilename(
-  image: ChatMessage,
-  index: number,
-  usedNames: Set<string>,
-) {
-  const mimeType = image.attachment_type?.split(";")[0]?.toLowerCase();
-  const pathExtension = image.attachment_path?.match(/\.[^./]+$/)?.[0] ?? "";
-  const fallbackExtension =
-    IMAGE_TYPE_EXTENSIONS[mimeType ?? ""] ?? pathExtension;
-  const originalName = image.attachment_name?.trim();
-  const filename = (
-    originalName || `image-${index + 1}${fallbackExtension}`
-  ).replace(/[<>:"/\\|?*\x00-\x1F]/g, "_");
-  const dotIndex = filename.lastIndexOf(".");
-  const basename = dotIndex > 0 ? filename.slice(0, dotIndex) : filename;
-  const extension = dotIndex > 0 ? filename.slice(dotIndex) : "";
-
-  let uniqueName = filename;
-  let suffix = 2;
-  while (usedNames.has(uniqueName.toLowerCase())) {
-    uniqueName = `${basename} (${suffix})${extension}`;
-    suffix += 1;
-  }
-
-  usedNames.add(uniqueName.toLowerCase());
-  return uniqueName;
-}
-
 export default function MessageImageGallery({
   isMine,
   message,
   groupMessages,
-  onDownloadAllReady,
   onRequestDeleteImage,
 }: MessageImageGalleryProps) {
   const t = useTranslations("screen.chat.MessageItem");
   const t2 = useTranslations("screen.chat.messageImageGallery");
 
   const [activeImageIndex, setActiveImageIndex] = useState<number | null>(null);
-  const [isDownloadingAll, setIsDownloadingAll] = useState(false);
-  const [downloadAllError, setDownloadAllError] = useState("");
   const [refreshedUrls, setRefreshedUrls] = useState<Record<string, string>>(
     {},
   );
@@ -171,101 +124,6 @@ export default function MessageImageGallery({
     },
     [getImageUrl],
   );
-
-  const createImageArchive = useCallback(async () => {
-    const uniqueImages = [
-      ...new Map(images.map((image) => [image.id, image])).values(),
-    ];
-    if (uniqueImages.length === 0) {
-      throw new Error("This image group is empty.");
-    }
-
-    const zip = new JSZip();
-    const usedNames = new Set<string>();
-
-    for (const [index, image] of uniqueImages.entries()) {
-      const filename = getUniqueArchiveFilename(image, index, usedNames);
-      const originalUrl = getImageUrl(image);
-      let blob: Blob;
-
-      try {
-        if (!originalUrl) throw new Error("Original image URL is unavailable.");
-        blob = await fetchAttachmentBlob(originalUrl);
-      } catch (error) {
-        if (!image.attachment_path) {
-          throw new Error(
-            `${filename}: ${error instanceof Error ? error.message : "Download failed."}`,
-          );
-        }
-
-        const refreshedUrl = await refreshAttachmentUrl(image.attachment_path);
-        setRefreshedUrls((current) => ({
-          ...current,
-          [image.id]: refreshedUrl,
-        }));
-        blob = await fetchAttachmentBlob(refreshedUrl);
-      }
-
-      zip.file(filename, blob, { compression: "STORE" });
-    }
-
-    const zipBlob = await zip.generateAsync({
-      type: "blob",
-      compression: "STORE",
-    });
-    return {
-      blob: zipBlob,
-      images: uniqueImages,
-      filename: `talkhub-images-${message.media_group_id ?? message.id}.zip`,
-    };
-  }, [getImageUrl, images, message.id, message.media_group_id]);
-
-  const handleDownloadAll = useCallback(async () => {
-    if (isDownloadingAll) return;
-
-    setIsDownloadingAll(true);
-    setDownloadAllError("");
-    try {
-      const archive = await createImageArchive();
-      downloadBlob(archive.blob, archive.filename);
-    } catch (error) {
-      console.error("Image ZIP download failed:", error);
-      setDownloadAllError(t2("downloadAllError"));
-    } finally {
-      setIsDownloadingAll(false);
-    }
-  }, [createImageArchive, isDownloadingAll, t2]);
-
-  const handleDownloadAllAs = useCallback(async () => {
-    if (isDownloadingAll) return;
-
-    const filename = `talkhub-images-${message.media_group_id ?? message.id}.zip`;
-    // Open the browser picker synchronously from the menu click, before any
-    // network requests, so browser user-activation requirements are met.
-    const fileHandlePromise = requestSaveFileHandle(filename);
-    setIsDownloadingAll(true);
-
-    try {
-      const fileHandle = fileHandlePromise ? await fileHandlePromise : null;
-      const archive = await createImageArchive();
-      await saveBlobAs(
-        archive.blob,
-        filename,
-        fileHandle ? Promise.resolve(fileHandle) : null,
-      );
-    } finally {
-      setIsDownloadingAll(false);
-    }
-  }, [
-    createImageArchive,
-    isDownloadingAll,
-    message.id,
-    message.media_group_id,
-  ]);
-
-  useEffect(() => {
-    onDownloadAllReady?.(handleDownloadAll, handleDownloadAllAs);
-  }, [handleDownloadAll, handleDownloadAllAs, onDownloadAllReady]);
 
   const moveGallery = useCallback(
     (direction: -1 | 1) => {
@@ -462,11 +320,6 @@ export default function MessageImageGallery({
             </div>
           )}
 
-          {downloadAllError && (
-            <p role="alert" className="px-3 pt-2 text-xs text-destructive">
-              {downloadAllError}
-            </p>
-          )}
         </>
       ) : (
         <>

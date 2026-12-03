@@ -2,8 +2,10 @@
 
 import Avatar from "../common/Avatar";
 import { createClient } from "@/src/lib";
+import { Button } from "../ui/button";
 import { useLocale, useTranslations } from "next-intl";
 import { useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ChatConversation } from "@/src/types/chat";
 import { GroupInfoPanelProps, Tab } from "@/src/types/group";
@@ -17,6 +19,7 @@ import {
   useDemoteGroupMember,
   useLeaveGroupConversation,
   useDeleteGroupConversation,
+  useUpdateGroupName,
 } from "@/src/hooks";
 import {
   X,
@@ -28,6 +31,7 @@ import {
   Trash2,
   UserPlus,
   MoreVertical,
+  Pencil,
 } from "lucide-react";
 
 export default function GroupInfoPanel({
@@ -45,6 +49,9 @@ export default function GroupInfoPanel({
   const [activeActionMenuId, setActiveActionMenuId] = useState<string | null>(
     null,
   );
+  const [isEditingGroupName, setIsEditingGroupName] = useState(false);
+  const [groupNameDraft, setGroupNameDraft] = useState(conversation.name);
+  const [groupNameError, setGroupNameError] = useState("");
 
   const queryClient = useQueryClient();
 
@@ -68,11 +75,11 @@ export default function GroupInfoPanel({
   const members = conversation.group_members ?? [];
 
   const currentMember = members.find((member) => member.id === currentUserId);
+  const canEditGroupName = !!currentMember && !currentMember.is_banned;
+  const updateGroupName = useUpdateGroupName(currentUserId);
 
   const isAdmin = currentMember?.role === "admin";
-  const canEditAvatar =
-    (currentMember?.role === "admin" || currentMember?.role === "owner") &&
-    !currentMember?.is_banned;
+  const canEditAvatar = !!currentMember && !currentMember.is_banned;
   const promoteMember = usePromoteGroupMember();
   const {
     data: bannedMembers = [],
@@ -103,6 +110,32 @@ export default function GroupInfoPanel({
   const [confirmAction, setConfirmAction] = useState<GroupAction>(null);
 
   const [actionError, setActionError] = useState("");
+
+  const handleSaveGroupName = async () => {
+    const name = groupNameDraft.trim();
+    if (!name) {
+      setGroupNameError(t("groupNameRequired"));
+      return;
+    }
+    if (name.length > 100) {
+      setGroupNameError(t("groupNameTooLong"));
+      return;
+    }
+
+    setGroupNameError("");
+    try {
+      await updateGroupName.mutateAsync({
+        conversationId: conversation.id,
+        name,
+      });
+      setIsEditingGroupName(false);
+      toast.success(t("groupNameUpdated"));
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : t("groupNameUpdateFailed"),
+      );
+    }
+  };
 
   const leaveGroup = useLeaveGroupConversation();
   const deleteGroup = useDeleteGroupConversation();
@@ -278,6 +311,7 @@ export default function GroupInfoPanel({
   };
 
   return (
+    <>
     <aside
       className="flex h-full w-full min-w-0 flex-col overflow-hidden border-l border-border bg-background lg:w-full lg:min-w-0 lg:shrink-0
   
@@ -334,9 +368,26 @@ export default function GroupInfoPanel({
           />
         </div>
 
-        <h3 className="mt-3 text-base font-semibold text-foreground">
-          {conversation.name}
-        </h3>
+        <div className="mt-3 flex max-w-full items-center gap-2">
+          <h3 className="max-w-full truncate text-base font-semibold text-foreground">
+            {conversation.name}
+          </h3>
+          {canEditGroupName && (
+            <button
+              type="button"
+              onClick={() => {
+                setGroupNameDraft(conversation.name);
+                setGroupNameError("");
+                setIsEditingGroupName(true);
+              }}
+              aria-label={t("editGroupName")}
+              title={t("editGroupName")}
+              className="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <Pencil className="size-4" />
+            </button>
+          )}
+        </div>
 
         {formattedCreationDate && (
           <p className="mt-1 max-w-full truncate text-xs text-muted-foreground">
@@ -783,5 +834,71 @@ export default function GroupInfoPanel({
         onConfirm={() => void handleConfirmAction()}
       />
     </aside>
+    {isEditingGroupName &&
+      createPortal(
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 px-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !updateGroupName.isPending) {
+              setIsEditingGroupName(false);
+            }
+          }}
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-group-name-title"
+            className="w-full max-w-md rounded-xl border border-border bg-background p-6 shadow-xl"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void handleSaveGroupName();
+            }}
+          >
+            <h2
+              id="edit-group-name-title"
+              className="text-lg font-semibold text-foreground"
+            >
+              {t("editGroupName")}
+            </h2>
+            <label
+              htmlFor="edit-group-name-input"
+              className="mt-4 block text-sm font-medium text-foreground"
+            >
+              {t("groupNameLabel")}
+            </label>
+            <input
+              id="edit-group-name-input"
+              autoFocus
+              maxLength={100}
+              value={groupNameDraft}
+              onChange={(event) => {
+                setGroupNameDraft(event.target.value);
+                if (groupNameError) setGroupNameError("");
+              }}
+              className="mt-1.5 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-chart-4 focus:ring-1 focus:ring-chart-4"
+            />
+            {groupNameError && (
+              <p role="alert" className="mt-2 text-sm text-destructive">
+                {groupNameError}
+              </p>
+            )}
+            <div className="mt-6 flex justify-end gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={updateGroupName.isPending}
+                onClick={() => setIsEditingGroupName(false)}
+              >
+                {t("cancel")}
+              </Button>
+              <Button type="submit" disabled={updateGroupName.isPending}>
+                {updateGroupName.isPending ? t("savingGroupName") : t("saveGroupName")}
+              </Button>
+            </div>
+          </form>
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }

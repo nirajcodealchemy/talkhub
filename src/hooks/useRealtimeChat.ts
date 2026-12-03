@@ -396,6 +396,45 @@ export function useRealtimeConversations(userId: string) {
             }
           },
         );
+
+        newChannel = newChannel.on(
+          "postgres_changes",
+          {
+            event: "UPDATE",
+            schema: "public",
+            table: "conversations",
+            filter: `id=eq.${conversationId}`,
+          },
+          (payload) => {
+            const updated = payload.new as {
+              id?: string;
+              title?: string | null;
+              avatar_url?: string | null;
+            };
+            if (updated.id !== conversationId) return;
+
+            queryClient.setQueryData(
+              conversationKey,
+              (old: ChatConversation[] | undefined) =>
+                old?.map((conversation) =>
+                  conversation.id !== conversationId
+                    ? conversation
+                    : {
+                        ...conversation,
+                        ...(typeof updated.title === "string"
+                          ? { name: updated.title }
+                          : {}),
+                        ...(updated.avatar_url !== undefined
+                          ? {
+                              avatar_url: updated.avatar_url,
+                              avatar: updated.avatar_url ?? "",
+                            }
+                          : {}),
+                      },
+                ),
+            );
+          },
+        );
       }
 
       if (!active) return;

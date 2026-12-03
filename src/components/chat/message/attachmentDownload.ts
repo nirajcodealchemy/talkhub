@@ -26,6 +26,43 @@ export async function fetchAttachmentBlob(url: string) {
   return response.blob();
 }
 
+export async function fetchAttachmentBlobWithProgress(
+  url: string,
+  onProgress: (loadedBytes: number, totalBytes: number) => void,
+  fallbackTotalBytes = 0,
+) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Download failed (${response.status}).`);
+
+  const contentLength =
+    Number(response.headers.get("content-length")) || fallbackTotalBytes;
+  if (!response.body) {
+    const blob = await response.blob();
+    onProgress(blob.size, blob.size);
+    return blob;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: ArrayBuffer[] = [];
+  let loadedBytes = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    const chunk = new Uint8Array(value.byteLength);
+    chunk.set(value);
+    chunks.push(chunk.buffer);
+    loadedBytes += value.byteLength;
+    onProgress(loadedBytes, contentLength);
+  }
+
+  onProgress(loadedBytes, contentLength || loadedBytes);
+  return new Blob(chunks, {
+    type: response.headers.get("content-type") || "application/octet-stream",
+  });
+}
+
 export function downloadBlob(blob: Blob, filename: string) {
   const blobUrl = URL.createObjectURL(blob);
   const link = document.createElement("a");

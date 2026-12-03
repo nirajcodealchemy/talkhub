@@ -2,6 +2,7 @@
 
 import { createClient } from "@/src/lib";
 import { ChatMessage, ChatUser } from "../types";
+import type { ChatConversation } from "../types/chat";
 import { Upload } from "tus-js-client";
 import {
   useQuery,
@@ -771,6 +772,46 @@ export function useCreateGroupConversation(currentUserId?: string) {
           ? ["conversations", currentUserId]
           : ["conversations"],
         exact: !!currentUserId,
+      });
+    },
+  });
+}
+
+export function useUpdateGroupName(currentUserId?: string) {
+  const supabase = createClient();
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationKey: ["update-group-name", currentUserId],
+    mutationFn: async ({
+      conversationId,
+      name,
+    }: {
+      conversationId: string;
+      name: string;
+    }) => {
+      const { data, error } = await supabase.rpc("update_group_name", {
+        p_conversation_id: conversationId,
+        p_title: name,
+      });
+
+      if (error) throw error;
+      return data as string;
+    },
+    onSuccess: async (name, { conversationId }) => {
+      queryClient.setQueriesData<ChatConversation[]>(
+        { queryKey: ["conversations"] },
+        (conversations) =>
+          conversations?.map((conversation) =>
+            conversation.id === conversationId
+              ? { ...conversation, name }
+              : conversation,
+          ),
+      );
+
+      await queryClient.invalidateQueries({
+        queryKey: ["messages", conversationId],
+        exact: true,
       });
     },
   });

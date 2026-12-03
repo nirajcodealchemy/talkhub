@@ -2,9 +2,10 @@
 
 import Image from "next/image";
 import { useCallback, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChatMessage, MessageItemProps } from "@/src/types";
 import { useDeleteMessage } from "@/src/hooks";
-import { Ban, Check, CheckCheck } from "lucide-react";
+import { Ban, Check, CheckCheck, Download, Loader2 } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import {
   MessageAttachment,
@@ -21,6 +22,16 @@ import {
   useMessageReactions,
   useSaveMessageReaction,
 } from "@/src/hooks/useMessageReaction";
+import { toast } from "@/src/lib/toast";
+import {
+  downloadBlob,
+  requestSaveFileHandle,
+  saveBlobAs,
+} from "./message/attachmentDownload";
+import {
+  createMediaGroupArchive,
+  type MediaArchiveProgress,
+} from "./message/mediaGroupArchive";
 
 function getMessageMediaKind(message: ChatMessage): "image" | "video" | null {
   const mimeType = message.attachment_type?.split(";")[0]?.trim().toLowerCase();
@@ -54,15 +65,12 @@ export default function MessageItem({
     string | null
   >(null);
   const [showAllGroupReactions, setShowAllGroupReactions] = useState(false);
-  const downloadAllImagesRef = useRef<(() => Promise<void>) | null>(null);
-  const downloadAllImagesAsRef = useRef<(() => Promise<void>) | null>(null);
-  const registerDownloadAll = useCallback(
-    (downloadAll: () => Promise<void>, downloadAllAs: () => Promise<void>) => {
-      downloadAllImagesRef.current = downloadAll;
-      downloadAllImagesAsRef.current = downloadAllAs;
-    },
-    [],
-  );
+  const [isMediaArchiveOpen, setIsMediaArchiveOpen] = useState(false);
+  const [mediaArchiveFailure, setMediaArchiveFailure] = useState("");
+  const [mediaArchiveProgress, setMediaArchiveProgress] =
+    useState<MediaArchiveProgress | null>(null);
+  const [mediaArchiveSaveAs, setMediaArchiveSaveAs] = useState(false);
+  const isMediaArchiveRunning = useRef(false);
 
   const { mutateAsync: deleteMessage, isPending: isDeleting } =
     useDeleteMessage();
@@ -106,6 +114,69 @@ export default function MessageItem({
     groupMessages.length > 1 &&
     !isMixedMediaGroup;
   const isMediaGroup = isImageGroup || isVideoGroup || isMixedMediaGroup;
+
+  const downloadMediaGroup = useCallback(
+    async (saveAs: boolean) => {
+      if (!isMediaGroup || isMediaArchiveRunning.current) return;
+      const attachments = groupMessages?.length ? groupMessages : [message];
+      const archivePrefix = isImageGroup
+        ? "talkhub-images"
+        : isVideoGroup
+          ? "talkhub-videos"
+          : "talkhub-media";
+      const filename = `${archivePrefix}-${message.media_group_id ?? message.id}.zip`;
+      isMediaArchiveRunning.current = true;
+      setMediaArchiveSaveAs(saveAs);
+      setMediaArchiveFailure("");
+      setMediaArchiveProgress({
+        phase: "downloading",
+        completedFiles: 0,
+        totalFiles: attachments.length,
+        currentFile: "",
+        loadedBytes: 0,
+        totalBytes: 0,
+        percent: 0,
+      });
+      setIsMediaArchiveOpen(true);
+
+      try {
+        // Invoke the picker from the menu click before awaiting network work.
+        const handlePromise = saveAs ? requestSaveFileHandle(filename) : null;
+        const fileHandle = handlePromise ? await handlePromise : null;
+        const archive = await createMediaGroupArchive(
+          attachments,
+          setMediaArchiveProgress,
+        );
+
+        if (saveAs) {
+          await saveBlobAs(
+            archive,
+            filename,
+            fileHandle ? Promise.resolve(fileHandle) : null,
+          );
+        } else {
+          downloadBlob(archive, filename);
+        }
+
+        setIsMediaArchiveOpen(false);
+      } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") {
+          setIsMediaArchiveOpen(false);
+          return;
+        }
+
+        const errorMessage =
+          error instanceof Error
+            ? error.message
+            : "Unable to download this media group. Please try again.";
+        setMediaArchiveFailure(errorMessage);
+        toast.error(errorMessage);
+      } finally {
+        isMediaArchiveRunning.current = false;
+      }
+    },
+    [groupMessages, isImageGroup, isMediaGroup, isVideoGroup, message],
+  );
 
   const isDeleted = message.is_deleted_for_everyone || message.deleted_for_me;
 
@@ -202,17 +273,13 @@ export default function MessageItem({
           message={message}
           onEdit={handleEdit}
           onReact={handleReaction}
-          isImageGroup={isImageGroup}
+          isMediaGroup={isMediaGroup}
           quickReactions={quickReactions}
           onReply={() => onReply(message)}
           onDelete={handleOpenDeleteModal}
           onForward={() => onForward(message, isMediaGroup ? groupMessages : undefined)}
-          onDownloadGroup={async () => {
-            await downloadAllImagesRef.current?.();
-          }}
-          onDownloadGroupAs={async () => {
-            await downloadAllImagesAsRef.current?.();
-          }}
+          onDownloadGroup={() => downloadMediaGroup(false)}
+          onDownloadGroupAs={() => downloadMediaGroup(true)}
         />
         {/* )} */}
 
@@ -353,7 +420,6 @@ export default function MessageItem({
                   isMine={isMine}
                   message={message}
                   groupMessages={groupMessages}
-                  onDownloadAllReady={registerDownloadAll}
                   onRequestDeleteImage={(imageId) =>
                     handleOpenDeleteModal([imageId])
                   }
@@ -524,6 +590,88 @@ export default function MessageItem({
         isOpen={isDeleteModalOpen}
         onClose={() => setIsDeleteModalOpen(false)}
       />
+      {isMediaArchiveOpen &&
+        mediaArchiveProgress &&
+        createPortal(
+          <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/45 px-4">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={`media-archive-title-${message.id}`}
+              className="w-full max-w-sm rounded-xl border border-border bg-background p-5 shadow-xl"
+            >
+              <div className="flex items-center gap-3">
+                {mediaArchiveFailure ? (
+                  <Download className="size-5 text-destructive" />
+                ) : (
+                  <Loader2 className="size-5 animate-spin text-primary" />
+                )}
+                <h2
+                  id={`media-archive-title-${message.id}`}
+                  className="text-base font-semibold text-foreground"
+                >
+                  {mediaArchiveFailure
+                    ? t("mediaGroupDownloadFailed")
+                    : t("downloadingMedia")}
+                </h2>
+              </div>
+
+              <p className="mt-4 text-sm text-muted-foreground">
+                {mediaArchiveFailure
+                  ? mediaArchiveFailure
+                  : mediaArchiveProgress.phase === "zipping"
+                    ? t("preparingMediaArchive")
+                    : t("mediaFilesProgress", {
+                        completed: mediaArchiveProgress.completedFiles,
+                        total: mediaArchiveProgress.totalFiles,
+                      })}
+              </p>
+
+              {!mediaArchiveFailure && mediaArchiveProgress.currentFile && (
+                <p className="mt-1 truncate text-xs text-muted-foreground">
+                  {mediaArchiveProgress.currentFile}
+                </p>
+              )}
+
+              <div className="mt-4 h-2 overflow-hidden rounded-full bg-muted">
+                <div
+                  role="progressbar"
+                  aria-label={t("downloadingMedia")}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(mediaArchiveProgress.percent)}
+                  className="h-full rounded-full bg-primary transition-[width] duration-150"
+                  style={{
+                    width: `${Math.max(0, Math.min(100, mediaArchiveProgress.percent))}%`,
+                  }}
+                />
+              </div>
+              <p className="mt-2 text-right text-xs text-muted-foreground">
+                {Math.round(mediaArchiveProgress.percent)}%
+              </p>
+
+              {mediaArchiveFailure && (
+                <div className="mt-5 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsMediaArchiveOpen(false)}
+                    className="rounded-lg border border-border px-3 py-2 text-sm text-foreground hover:bg-accent"
+                  >
+                    {t("close")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void downloadMediaGroup(mediaArchiveSaveAs)}
+                    className="rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+                  >
+                    {t("retry")}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
