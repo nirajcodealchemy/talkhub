@@ -209,8 +209,6 @@ export default function MessageVideoGallery({
     showDownloadAction = true,
   ) => {
     const sharedState = getMediaDownloadState(getAttachmentMediaKey(video));
-    const previewSourceUrl =
-      sourceUrls[video.id] || video.attachment_url || sharedState.localUrl;
     const busy =
       sharedState.status === "downloading" || downloading.has(video.id);
     const currentProgress =
@@ -225,16 +223,15 @@ export default function MessageVideoGallery({
       : 0;
     return (
       <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-zinc-900">
-        {previewSourceUrl && (
-          <video
-            src={previewSourceUrl}
-            preload="metadata"
-            muted
-            playsInline
-            onLoadedMetadata={(event) => {
-              const { videoWidth, videoHeight } = event.currentTarget;
-              if (!videoWidth || !videoHeight) return;
-              const ratio = videoWidth / videoHeight;
+        {thumbnailUrls[video.id] && (
+          /* eslint-disable-next-line @next/next/no-img-element */
+          <img
+            src={thumbnailUrls[video.id]}
+            alt=""
+            onLoad={(event) => {
+              const { naturalWidth, naturalHeight } = event.currentTarget;
+              if (!naturalWidth || !naturalHeight) return;
+              const ratio = naturalWidth / naturalHeight;
               setVideoAspectRatios((current) =>
                 current[video.id] === ratio
                   ? current
@@ -349,11 +346,6 @@ export default function MessageVideoGallery({
         className={`relative grid w-full max-w-[min(80vw,22rem)] gap-0.5 overflow-hidden rounded-xl bg-black ${videos.length === 2 ? "aspect-[4/3] grid-cols-2" : videos.length === 3 ? "aspect-[4/3] grid-cols-2 grid-rows-2" : "aspect-square grid-cols-2 grid-rows-2"}`}
       >
         {visibleVideos.map((video, index) => {
-          const thumbnailUrl =
-            getMediaDownloadState(getAttachmentMediaKey(video)).localUrl ||
-            downloadedUrls[video.id] ||
-            sourceUrls[video.id] ||
-            video.attachment_url;
           return (
             <div
               role="button"
@@ -369,12 +361,11 @@ export default function MessageVideoGallery({
               aria-label={`Open video ${index + 1} of ${videos.length}`}
               className={`group relative min-h-0 min-w-0 overflow-hidden bg-black ${videos.length === 3 && index === 0 ? "row-span-2" : ""}`}
             >
-              {thumbnailUrl ? (
-                <video
-                  src={thumbnailUrl}
-                  preload="metadata"
-                  muted
-                  playsInline
+              {thumbnailUrls[video.id] ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={thumbnailUrls[video.id]}
+                  alt=""
                   className={`h-full w-full object-cover cursor-pointer ${!isMine && getMediaDownloadState(getAttachmentMediaKey(video)).status !== "downloaded" ? "scale-110 blur-xl brightness-50" : ""}`}
                 />
               ) : (

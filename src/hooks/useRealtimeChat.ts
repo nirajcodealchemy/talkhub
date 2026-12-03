@@ -4,163 +4,21 @@ import { createClient } from "@/src/lib";
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ChatConversation, ChatMessage } from "../types";
+import { getSignedAttachmentUrl } from "@/src/utils/signedAttachmentUrls";
+import {
+  messageDeletionKey,
+  patchCachedMessage,
+  upsertCachedMessage,
+  updateConversationPreview,
+} from "./messageCache";
 import {
   applyMessageReactionChange,
-  buildMessageReactionData,
+  ensureMessageReactionCache,
   type MessageReactionData,
   type MessageReactionRow,
 } from "./useMessageReaction";
 
-export function useRealtimeMessages(
-  conversationId: string | null,
-  currentUserId: string,
-) {
-  const supabase = useMemo(() => createClient(), []);
-  const queryClient = useQueryClient();
-
-  useEffect(() => {
-    if (!conversationId) return;
-
-    const channel = supabase
-      .channel(`messages:${conversationId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "messages",
-          filter: `conversation_id=eq.${conversationId}`,
-        },
-        (payload) => {
-          if (payload.eventType === "INSERT") {
-            const row = payload.new as Record<string, unknown>;
-
-            if (
-              typeof row.id === "string" &&
-              typeof row.sender_id === "string" &&
-              row.sender_id !== currentUserId
-            ) {
-              const incomingMessage = {
-                ...row,
-                id: row.id,
-                conversation_id: conversationId,
-                sender_id: row.sender_id,
-                content: typeof row.content === "string" ? row.content : "",
-                attachment_url: null,
-                sender_profile: null,
-                reply_to_message: null,
-                deleted_for_me: false,
-              } as ChatMessage;
-
-              // Insert the Realtime row into the active message cache before
-              // refetching. MessageList can update its unread indicator from
-              // this event immediately, while the refetch fills in profiles
-              // and signed attachment URLs.
-              queryClient.setQueryData<{
-                pages: ChatMessage[][];
-                pageParams: unknown[];
-              }>(["messages", conversationId], (current) => {
-                if (
-                  current?.pages.some((page) =>
-                    page.some((message) => message.id === incomingMessage.id),
-                  )
-                ) {
-                  return current;
-                }
-
-                if (!current?.pages.length) {
-                  return { pages: [[incomingMessage]], pageParams: [null] };
-                }
-
-                return {
-                  ...current,
-                  pages: current.pages.map((page, index) =>
-                    index === 0 ? [...page, incomingMessage] : page,
-                  ),
-                };
-              });
-            }
-          }
-
-          void queryClient.invalidateQueries({
-            queryKey: ["messages", conversationId],
-            exact: true,
-          });
-        },
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "message_reactions",
-          filter: `conversation_id=eq.${conversationId}`,
-        },
-        (payload) => {
-          const isDelete = payload.eventType === "DELETE";
-          const reaction = (isDelete ? payload.old : payload.new) as
-            | MessageReactionRow
-            | undefined;
-
-          if (!reaction?.message_id || !reaction.user_id) return;
-
-          const queryKey = [
-            "message-reactions",
-            reaction.message_id,
-            currentUserId,
-          ] as const;
-
-          // Only update reaction data already used by a rendered message.
-          // No follow-up SELECT/refetch is needed for realtime synchronization.
-          queryClient.setQueryData<MessageReactionData>(queryKey, (current) =>
-            current
-              ? applyMessageReactionChange(current, reaction, isDelete)
-              : current,
-          );
-
-          queryClient
-            .getQueriesData<MessageReactionRow[]>({
-              queryKey: ["conversation-message-reactions", conversationId],
-            })
-            .forEach(([batchKey, current]) => {
-              const ids = batchKey[2] as string[] | undefined;
-              if (!current || !ids?.includes(reaction.message_id)) return;
-              const messageRows = current.filter(
-                (row) => row.message_id === reaction.message_id,
-              );
-              const updatedRows = applyMessageReactionChange(
-                buildMessageReactionData(messageRows, currentUserId),
-                reaction,
-                isDelete,
-              ).reactions;
-              queryClient.setQueryData<MessageReactionRow[]>(batchKey, [
-                ...current.filter((row) => row.message_id !== reaction.message_id),
-                ...updatedRows,
-              ]);
-            });
-
-          if (
-            reaction.user_id === currentUserId &&
-            queryClient.isMutating({
-              mutationKey: ["save-message-reaction", currentUserId],
-            }) === 0
-          ) {
-            void queryClient.invalidateQueries({
-              queryKey: ["my-top-reactions", currentUserId],
-              exact: true,
-            });
-          }
-        },
-      )
-      .subscribe((status) => {
-        console.log("Messages realtime status:", status);
-      });
-
-    return () => {
-      void supabase.removeChannel(channel);
-    };
-  }, [conversationId, currentUserId, queryClient, supabase]);
-}
+const pendingDeliveryRequests = new Map<string, Promise<void>>();
 
 export function useRealtimeConversations(userId: string) {
   const supabase = useMemo(() => createClient(), []);
@@ -192,18 +50,56 @@ export function useRealtimeConversations(userId: string) {
           });
         },
       )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "message_deletions",
+          filter: `user_id=eq.${userId}`,
+        },
+        (payload) => {
+          const isDeleted = payload.eventType !== "DELETE";
+          const deletion = (isDeleted ? payload.new : payload.old) as {
+            message_id?: string;
+          };
+          if (!deletion.message_id) return;
+          queryClient.setQueryData(
+            messageDeletionKey(deletion.message_id, userId),
+            isDeleted,
+          );
+
+          for (const query of queryClient.getQueryCache().findAll({
+            queryKey: ["messages"],
+          })) {
+            const conversationId = query.queryKey[1];
+            if (typeof conversationId !== "string") continue;
+            const cached = query.state.data as
+              | { pages?: ChatMessage[][] }
+              | undefined;
+            const message = cached?.pages
+              ?.flat()
+              .find((item) => item.id === deletion.message_id);
+            if (!message || message.deleted_for_me === isDeleted) continue;
+
+            patchCachedMessage(queryClient, conversationId, message.id, {
+              deleted_for_me: isDeleted,
+            });
+          }
+
+          queryClient.setQueriesData<ChatConversation[]>(
+            { queryKey: ["conversations"] },
+            (conversations) =>
+              conversations?.map((conversation) =>
+                conversation.last_message_id === deletion.message_id
+                  ? { ...conversation, is_deleted_for_me: isDeleted }
+                  : conversation,
+              ),
+          );
+        },
+      )
       .subscribe((status) => {
         console.log("Membership realtime status:", status);
-
-        // The initial conversation query and Realtime subscription start in
-        // parallel. Reconcile once the listener is live so memberships created
-        // during that startup window are not missed.
-        if (status === "SUBSCRIBED") {
-          void queryClient.invalidateQueries({
-            queryKey: ["conversations", userId],
-            exact: true,
-          });
-        }
       });
 
     return () => {
@@ -211,7 +107,8 @@ export function useRealtimeConversations(userId: string) {
     };
   }, [userId, supabase, queryClient]);
 
-  // 2. Subscribe only to messages in the user's conversations.
+  // 2. One channel handles messages, reactions, and conversation changes for
+  // all conversations this user belongs to.
   useEffect(() => {
     if (!userId) return;
 
@@ -219,13 +116,6 @@ export function useRealtimeConversations(userId: string) {
     let channel: ReturnType<typeof supabase.channel> | null = null;
 
     const conversationKey = ["conversations", userId];
-
-    const refreshConversations = () => {
-      void queryClient.invalidateQueries({
-        queryKey: conversationKey,
-        exact: true,
-      });
-    };
 
     const setupSubscriptions = async () => {
       // Fetch only this user's conversation IDs.
@@ -254,7 +144,30 @@ export function useRealtimeConversations(userId: string) {
       );
 
       for (const conversationId of conversationIds) {
-        // INSERT: New messages in this conversation only.
+        newChannel = newChannel.on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "conversation_members",
+            filter: `conversation_id=eq.${conversationId}`,
+          },
+          (payload) => {
+            const member = (payload.eventType === "DELETE"
+              ? payload.old
+              : payload.new) as { user_id?: string };
+            // The dedicated user-membership channel handles this user's own
+            // joins, bans and removals. This listener covers other members.
+            if (!member.user_id || member.user_id === userId) return;
+            void queryClient.invalidateQueries({
+              queryKey: conversationKey,
+              exact: true,
+            });
+          },
+        );
+
+        // Insert/update the new message in any cached chat without refetching
+        // all loaded pages and their related metadata.
         newChannel = newChannel.on(
           "postgres_changes",
           {
@@ -264,47 +177,93 @@ export function useRealtimeConversations(userId: string) {
             filter: `conversation_id=eq.${conversationId}`,
           },
           async (payload) => {
-            const message = payload.new as {
-              id: string;
-              conversation_id: string;
-              sender_id: string;
-              created_at: string;
-              content: string | null;
-              message_type:
-                | "text"
-                | "image"
-                | "file"
-                | "sticker"
-                | "gif"
-                | "video"
-                | "audio"
-                | "system";
-              attachment_type: string | null;
-              sticker_url: string | null;
-            };
+            const message = payload.new as ChatMessage;
+            ensureMessageReactionCache(queryClient, message.id, userId);
+            updateConversationPreview(queryClient, message, userId, true);
 
-            // Recalculate unread counts as soon as the committed insert arrives.
-            // Delivery receipts are independent and should not delay the badge.
-            refreshConversations();
-
-            if (message.sender_id !== userId) {
-              // Mark incoming messages as delivered.
-              const { error: deliveryError } = await supabase.rpc(
-                "mark_conversation_messages_delivered",
-                {
-                  p_conversation_id: message.conversation_id,
-                },
+            const messageQueryKey = ["messages", conversationId] as const;
+            const messageQuery = queryClient.getQueryCache().find({
+              queryKey: messageQueryKey,
+              exact: true,
+            });
+            if (messageQuery?.state.data) {
+              const cachedPages = queryClient.getQueryData<{
+                pages: ChatMessage[][];
+              }>(messageQueryKey);
+              const existing = cachedPages?.pages
+                .flat()
+                .find((cached) => cached.id === message.id);
+              const cachedConversation = queryClient
+                .getQueryData<ChatConversation[]>(conversationKey)
+                ?.find((item) => item.id === conversationId);
+              const groupMember = cachedConversation?.group_members?.find(
+                (member) => member.id === message.sender_id,
               );
-
-              if (deliveryError) {
-                console.error("Delivery receipt failed:", deliveryError);
+              const senderProfile = existing?.sender_profile ??
+                (groupMember
+                  ? {
+                      id: groupMember.id,
+                      username: groupMember.username,
+                      full_name: groupMember.full_name,
+                      avatar_url: groupMember.avatar_url,
+                    }
+                  : cachedConversation?.other_user_id === message.sender_id
+                    ? {
+                        id: message.sender_id,
+                        username: cachedConversation.other_user_username,
+                        full_name: cachedConversation.name,
+                        avatar_url: cachedConversation.other_user_avatar,
+                      }
+                    : null);
+              const isObserved = (messageQuery.getObserversCount?.() ?? 0) > 0;
+              let attachmentUrl = existing?.attachment_url ?? null;
+              if (isObserved && message.attachment_path && !attachmentUrl) {
+                try {
+                  attachmentUrl = await getSignedAttachmentUrl(message.attachment_path);
+                } catch (error) {
+                  console.error("Realtime attachment URL signing failed:", error);
+                }
               }
+              const replyToMessage = message.reply_to_id
+                ? cachedPages?.pages
+                    .flat()
+                    .find((cached) => cached.id === message.reply_to_id) ?? null
+                : null;
+              upsertCachedMessage(queryClient, conversationId, {
+                ...message,
+                content: message.content || "",
+                attachment_url: attachmentUrl,
+                sender_profile: senderProfile,
+                reply_to_message: replyToMessage,
+                deleted_for_me: false,
+                status: message.read_at
+                  ? "read"
+                  : message.delivered_at
+                    ? "delivered"
+                    : "sent",
+              });
             }
 
-            // Refresh message cache if it exists for this conversation.
-            void queryClient.invalidateQueries({
-              queryKey: ["messages", message.conversation_id],
-            });
+            if (message.sender_id !== userId) {
+              let pendingDelivery = pendingDeliveryRequests.get(conversationId);
+              if (!pendingDelivery) {
+                const deliveryRequest = Promise.resolve(
+                  supabase.rpc("mark_conversation_messages_delivered", {
+                    p_conversation_id: conversationId,
+                  }),
+                )
+                  .then(({ error }) => {
+                    if (error) throw error;
+                  })
+                  .catch((error) => {
+                    console.error("Delivery receipt failed:", error);
+                  })
+                  .finally(() => pendingDeliveryRequests.delete(conversationId));
+                pendingDelivery = deliveryRequest;
+                pendingDeliveryRequests.set(conversationId, deliveryRequest);
+              }
+              await pendingDelivery;
+            }
           },
         );
 
@@ -318,19 +277,15 @@ export function useRealtimeConversations(userId: string) {
             filter: `conversation_id=eq.${conversationId}`,
           },
           (payload) => {
-            const updated = payload.new as {
-              id: string;
-              sender_id: string;
-              created_at: string;
-              read_at: string | null;
-              conversation_id: string;
-              delivered_at: string | null;
-              content: string;
-              message_type: string;
-              edited_at: string | null;
-              sticker_url: string | null;
-              is_deleted_for_everyone?: boolean;
-            };
+            const updated = payload.new as ChatMessage;
+            patchCachedMessage(queryClient, conversationId, updated.id, {
+              ...updated,
+              status: updated.read_at
+                ? "read"
+                : updated.delivered_at
+                  ? "delivered"
+                  : "sent",
+            });
 
             // Update the latest message indicators immediately.
             queryClient.setQueryData(
@@ -341,7 +296,7 @@ export function useRealtimeConversations(userId: string) {
                 return old.map((conversation) => {
                   if (
                     conversation.id !== updated.conversation_id ||
-                    conversation.last_message_timestamp !== updated.created_at
+                    conversation.last_message_id !== updated.id
                   ) {
                     return conversation;
                   }
@@ -356,43 +311,60 @@ export function useRealtimeConversations(userId: string) {
                       : !!updated.read_at,
                     last_message: updated.is_deleted_for_everyone
                       ? "This message was deleted"
-                      : updated.content,
+                      : updated.content || "",
                     last_message_type: updated.is_deleted_for_everyone
                       ? "deleted"
                       : updated.message_type,
-                    // last_message_media_url: updated.is_deleted_for_everyone
-                    //   ? null
-                    //   : (updated.sticker_url ??
-                    //     ((updated.message_type === "sticker" ||
-                    //       updated.message_type === "gif") &&
-                    //     /^https?:\/\//i.test(updated.content)
-                    //       ? updated.content
-                    //       : null)),
+                    last_message_media_url: updated.is_deleted_for_everyone
+                      ? null
+                      : updated.sticker_url ?? null,
                   };
                 });
               },
             );
 
-            // Refresh the summary after edits and deletions so every client
-            // gets the current sidebar preview from the conversation query.
-            if (updated.edited_at || updated.is_deleted_for_everyone) {
+          },
+        );
+
+        newChannel = newChannel.on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "message_reactions",
+            filter: `conversation_id=eq.${conversationId}`,
+          },
+          (payload) => {
+            const isDelete = payload.eventType === "DELETE";
+            const reaction = (isDelete ? payload.old : payload.new) as
+              | MessageReactionRow
+              | undefined;
+            if (!reaction?.message_id || !reaction.user_id) return;
+
+            const reactionKey = [
+              "message-reactions",
+              reaction.message_id,
+              userId,
+            ] as const;
+            ensureMessageReactionCache(
+              queryClient,
+              reaction.message_id,
+              userId,
+            );
+            queryClient.setQueryData<MessageReactionData>(reactionKey, (current) =>
+              current
+                ? applyMessageReactionChange(current, reaction, isDelete)
+                : current,
+            );
+
+            if (
+              reaction.user_id === userId &&
+              queryClient.isMutating({ mutationKey: ["save-message-reaction", userId] }) === 0
+            ) {
               void queryClient.invalidateQueries({
-                queryKey: ["messages", updated.conversation_id],
+                queryKey: ["my-top-reactions", userId],
                 exact: true,
               });
-
-              refreshConversations();
-            }
-
-            // Read receipts change this user's unread count when the updated
-            // message was received from someone else. Keep inactive chat
-            // caches stale too, so they refresh when opened again.
-            if (updated.read_at && updated.sender_id !== userId) {
-              void queryClient.invalidateQueries({
-                queryKey: ["messages", updated.conversation_id],
-                exact: true,
-              });
-              refreshConversations();
             }
           },
         );

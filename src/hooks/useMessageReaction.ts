@@ -1,4 +1,3 @@
-import { useEffect, useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "../lib";
 
@@ -25,14 +24,25 @@ type SaveReactionInput = {
 
 type ReactionMutationContext = {
   previousData: MessageReactionData | undefined;
-  previousBatchData: [readonly unknown[], MessageReactionRow[] | undefined][];
 };
 
-const messageReactionKey = (messageId: string, userId: string) =>
+export const messageReactionKey = (messageId: string, userId: string) =>
   ["message-reactions", messageId, userId] as const;
-const conversationReactionPrefix = (conversationId: string) =>
-  ["conversation-message-reactions", conversationId] as const;
 const topReactionKey = (userId: string) => ["my-top-reactions", userId] as const;
+
+export function ensureMessageReactionCache(
+  queryClient: ReturnType<typeof useQueryClient>,
+  messageId: string,
+  userId: string,
+) {
+  const key = messageReactionKey(messageId, userId);
+  if (!queryClient.getQueryData(key)) {
+    queryClient.setQueryData(
+      key,
+      buildMessageReactionData([], userId),
+    );
+  }
+}
 
 export function buildMessageReactionData(
   reactions: MessageReactionRow[],
@@ -131,17 +141,9 @@ export function useSaveMessageReaction(
         currentUserId,
       ] as const;
       await queryClient.cancelQueries({ queryKey, exact: true });
-      const batchPrefix = conversationReactionPrefix(variables.conversationId);
-      await queryClient.cancelQueries({ queryKey: batchPrefix });
-
       const previousData = queryClient.getQueryData<MessageReactionData>(
         queryKey,
       );
-      const previousBatchData = queryClient
-        .getQueriesData<MessageReactionRow[]>({ queryKey: batchPrefix })
-        .filter(([key]) =>
-          (key[2] as string[] | undefined)?.includes(variables.messageId),
-        );
 
       queryClient.setQueryData<MessageReactionData>(queryKey, (current) => {
         const base =
@@ -160,30 +162,7 @@ export function useSaveMessageReaction(
         );
       });
 
-      for (const [batchKey] of previousBatchData) {
-        queryClient.setQueryData<MessageReactionRow[]>(batchKey, (current) => {
-          if (!current) return current;
-          const forMessage = current.filter(
-            (row) => row.message_id === variables.messageId,
-          );
-          const updated = applyMessageReactionChange(
-            buildMessageReactionData(forMessage, currentUserId),
-            {
-              message_id: variables.messageId,
-              conversation_id: variables.conversationId,
-              user_id: currentUserId,
-              emoji: variables.emoji,
-            },
-            variables.remove,
-          ).reactions;
-          return [
-            ...current.filter((row) => row.message_id !== variables.messageId),
-            ...updated,
-          ];
-        });
-      }
-
-      return { previousData, previousBatchData };
+      return { previousData };
     },
 
     onError: (_error, variables, context) => {
@@ -198,10 +177,6 @@ export function useSaveMessageReaction(
       } else {
         queryClient.removeQueries({ queryKey, exact: true });
       }
-      context?.previousBatchData.forEach(([batchKey, data]) => {
-        queryClient.setQueryData(batchKey, data);
-      });
-
     },
     onSuccess: (result) => {
       if (result.changed) {
@@ -234,50 +209,6 @@ export function useMessageReactions(messageId: string, currentUserId: string) {
       );
     },
   });
-}
-
-/** Fetches reactions for all loaded messages in one request, then primes the
- * per-message cache keys observed by MessageItem. */
-export function useConversationMessageReactions(
-  conversationId: string,
-  currentUserId: string,
-  messageIds: string[],
-) {
-  const supabase = createClient();
-  const ids = useMemo(() => [...new Set(messageIds)].sort(), [messageIds]);
-  const queryClient = useQueryClient();
-
-  const query = useQuery({
-    queryKey: [...conversationReactionPrefix(conversationId), ids],
-    enabled: !!conversationId && !!currentUserId && ids.length > 0,
-    staleTime: 60_000,
-    gcTime: 5 * 60_000,
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("message_reactions")
-        .select("message_id, conversation_id, emoji, user_id")
-        .in("message_id", ids);
-
-      if (error) throw error;
-
-      return (data ?? []) as MessageReactionRow[];
-    },
-  });
-
-  useEffect(() => {
-    if (!query.data) return;
-    const rowsByMessage = new Map<string, MessageReactionRow[]>();
-    for (const id of ids) rowsByMessage.set(id, []);
-    for (const row of query.data) rowsByMessage.get(row.message_id)?.push(row);
-    for (const [id, messageRows] of rowsByMessage) {
-      queryClient.setQueryData(
-        messageReactionKey(id, currentUserId),
-        buildMessageReactionData(messageRows, currentUserId),
-      );
-    }
-  }, [currentUserId, ids, query.data, queryClient]);
-
-  return query;
 }
 
 const DEFAULT_REACTIONS = ["👍", "❤️", "😂", "😮", "🙏", "🔥"];

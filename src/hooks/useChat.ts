@@ -10,7 +10,30 @@ import {
   useQueryClient,
   useInfiniteQuery,
 } from "@tanstack/react-query";
+import { getSignedAttachmentUrls } from "@/src/utils/signedAttachmentUrls";
+import {
+  messageDeletionKey,
+  upsertCachedMessage,
+  updateConversationPreview,
+} from "./messageCache";
+import {
+  buildMessageReactionData,
+  ensureMessageReactionCache,
+  messageReactionKey,
+  type MessageReactionRow,
+} from "./useMessageReaction";
 
+type MessagePageCursor = { created_at: string; id: string };
+type CachedMessageProfile = {
+  id: string;
+  full_name: string | null;
+  username: string | null;
+  avatar_url: string | null;
+};
+type MessageWithNestedState = ChatMessage & {
+  message_reactions?: MessageReactionRow[] | null;
+  message_deletions?: { message_id: string }[] | null;
+};
 export function useCreateDirectConversation() {
   const supabase = createClient();
   const queryClient = useQueryClient();
@@ -63,11 +86,12 @@ export function useSearchUsers(query: string, enabled = true) {
 
 export function useMessages(conversationId: string, currentUserId?: string) {
   const supabase = createClient();
+  const queryClient = useQueryClient();
   const PAGE_SIZE = 15;
 
   return useInfiniteQuery({
     queryKey: ["messages", conversationId],
-    initialPageParam: null as string | null,
+    initialPageParam: null as MessagePageCursor | null,
 
     queryFn: async ({ pageParam }) => {
       let userId = currentUserId;
@@ -85,176 +109,216 @@ export function useMessages(conversationId: string, currentUserId?: string) {
         userId = user.id;
       }
 
+      const messageRequestStartedAt = Date.now();
       let request = supabase
         .from("messages")
-        .select("*")
+        .select(
+          `
+          *,
+          message_reactions!left(message_id, conversation_id, emoji, user_id),
+          message_deletions!left(message_id)
+        `,
+        )
         .eq("conversation_id", conversationId)
         .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
         .limit(PAGE_SIZE);
 
       if (pageParam) {
-        request = request.lt("created_at", pageParam);
+        request = request.or(
+          `created_at.lt.${pageParam.created_at},and(created_at.eq.${pageParam.created_at},id.lt.${pageParam.id})`,
+        );
       }
 
       const { data, error } = await request;
 
       if (error) throw error;
 
-      const messages = [...(data ?? [])].reverse();
-
-      // Get unique sender IDs from the current message page.
-      const senderIds = [
-        ...new Set(messages.map((message) => message.sender_id)),
-      ];
+      const nestedMessages = [
+        ...((data ?? []) as MessageWithNestedState[]),
+      ].reverse();
       const replyIds = [
         ...new Set(
-          messages
+          nestedMessages
             .map((message) => message.reply_to_id)
             .filter((id): id is string => Boolean(id)),
         ),
       ];
-
-      const relevantMessageIds = [
-        ...new Set([...messages.map((message) => message.id), ...replyIds]),
-      ];
-
-      // Fetch only relevant per-user deletions and load independent metadata
-      // in parallel instead of serializing several database round trips.
-      const [deletionsResult, senderProfilesResult, repliedMessagesResult] =
-        await Promise.all([
-          relevantMessageIds.length
-            ? supabase
-                .from("message_deletions")
-                .select("message_id")
-                .eq("user_id", userId)
-                .in("message_id", relevantMessageIds)
-            : Promise.resolve({ data: [], error: null }),
-          senderIds.length
-            ? supabase
-                .from("profiles")
-                .select("id, full_name, username, avatar_url")
-                .in("id", senderIds)
-            : Promise.resolve({ data: [], error: null }),
-          replyIds.length
-            ? supabase.from("messages").select("*").in("id", replyIds)
-            : Promise.resolve({ data: [], error: null }),
-        ]);
-
-      if (deletionsResult.error) throw deletionsResult.error;
-      if (senderProfilesResult.error) throw senderProfilesResult.error;
-      if (repliedMessagesResult.error) throw repliedMessagesResult.error;
-
-      const hiddenIds = new Set(
-        (deletionsResult.data ?? []).map((deletion) => deletion.message_id),
-      );
-      const senderMap = new Map(
-        (senderProfilesResult.data ?? []).map((profile) => [
-          profile.id,
-          profile,
+      let nestedReplies: MessageWithNestedState[] = [];
+      if (replyIds.length) {
+        const { data: replies, error: repliesError } = await supabase
+          .from("messages")
+          .select("*, message_deletions!left(message_id)")
+          .in("id", replyIds);
+        if (repliesError) throw repliesError;
+        nestedReplies = (replies ?? []) as MessageWithNestedState[];
+      }
+      const relatedMessagesById = new Map(
+        [...nestedMessages, ...nestedReplies].map((message) => [
+          message.id,
+          message,
         ]),
       );
-      const repliedMessages = repliedMessagesResult.data ?? [];
 
-      const replySenderIds = [
-        ...new Set((repliedMessages ?? []).map((message) => message.sender_id)),
+      for (const message of nestedMessages) {
+        const reactionKey = messageReactionKey(message.id, userId);
+        const reactionState = queryClient.getQueryState(reactionKey);
+        if (
+          !reactionState ||
+          reactionState.dataUpdatedAt < messageRequestStartedAt
+        ) {
+          queryClient.setQueryData(
+            reactionKey,
+            buildMessageReactionData(message.message_reactions ?? [], userId),
+          );
+        }
+      }
+
+      for (const message of relatedMessagesById.values()) {
+        const deletionKey = messageDeletionKey(message.id, userId);
+        const deletionState = queryClient.getQueryState(deletionKey);
+        if (
+          !deletionState ||
+          deletionState.dataUpdatedAt < messageRequestStartedAt
+        ) {
+          queryClient.setQueryData(
+            deletionKey,
+            (message.message_deletions ?? []).some(
+              (deletion) => deletion.message_id === message.id,
+            ),
+          );
+        }
+      }
+
+      const hiddenIds = new Set(
+        [...relatedMessagesById.keys()].filter(
+          (id) =>
+            queryClient.getQueryData(messageDeletionKey(id, userId)) === true,
+        ),
+      );
+
+      const stripNestedRelations = (message: MessageWithNestedState) => {
+        const cleaned = { ...message };
+        delete cleaned.message_reactions;
+        delete cleaned.message_deletions;
+        return cleaned;
+      };
+      const messages = nestedMessages.map(stripNestedRelations);
+      const repliedMessages = nestedReplies.map(stripNestedRelations);
+
+      const senderIds = [
+        ...new Set([
+          ...messages.map((message) => message.sender_id),
+          ...repliedMessages.map((message) => message.sender_id),
+        ]),
+      ];
+      const cachedConversation = queryClient
+        .getQueryData<ChatConversation[]>(["conversations", userId])
+        ?.find((conversation) => conversation.id === conversationId);
+      const attachmentPaths = [
+        ...new Set(
+          [...messages, ...repliedMessages]
+            .filter(
+              (message) =>
+                message.attachment_path &&
+                !message.is_deleted_for_everyone &&
+                !hiddenIds.has(message.id),
+            )
+            .map((message) => message.attachment_path as string),
+        ),
       ];
 
-      const { data: replySenderProfiles, error: replySenderError } =
-        replySenderIds.length
-          ? await supabase
-              .from("profiles")
-              .select("id, full_name, username, avatar_url")
-              .in("id", replySenderIds)
-          : { data: [], error: null };
+      const attachmentUrls = await getSignedAttachmentUrls(
+        attachmentPaths,
+      ).catch((error) => {
+        console.error("Message attachment URL signing failed:", error);
+        return new Map<string, string>();
+      });
+      const replySenderMap = new Map<string, CachedMessageProfile>();
+      for (const id of senderIds) {
+        const cachedProfile = queryClient.getQueryData<CachedMessageProfile>([
+          "profile",
+          id,
+        ]);
+        const groupMember = cachedConversation?.group_members?.find(
+          (member) => member.id === id,
+        );
+        const conversationProfile = groupMember
+          ? {
+              id,
+              full_name: groupMember.full_name,
+              username: groupMember.username,
+              avatar_url: groupMember.avatar_url,
+            }
+          : cachedConversation && cachedConversation.other_user_id === id
+            ? {
+                id,
+                full_name: cachedConversation.name,
+                username: cachedConversation.other_user_username,
+                avatar_url: cachedConversation.other_user_avatar,
+              }
+            : null;
+        const profile = cachedProfile ?? conversationProfile;
+        if (profile) replySenderMap.set(id, profile);
+      }
 
-      if (replySenderError) throw replySenderError;
-
-      const replySenderMap = new Map(
-        (replySenderProfiles ?? []).map((profile) => [profile.id, profile]),
-      );
-
-      const replyMessagesWithUrls = await Promise.all(
-        (repliedMessages ?? []).map(async (message) => {
-          let attachmentUrl: string | null = null;
-
-          if (
+      const replyMessagesWithUrls = repliedMessages.map((message) => {
+        const deletedForMe = hiddenIds.has(message.id);
+        return {
+          ...message,
+          deleted_for_me: deletedForMe,
+          attachment_url:
             message.attachment_path &&
             !message.is_deleted_for_everyone &&
-            !hiddenIds.has(message.id)
-          ) {
-            const { data: signedData, error: signedError } =
-              await supabase.storage
-                .from("chat-attachments")
-                .createSignedUrl(message.attachment_path, 3600);
-
-            if (signedError) {
-              console.error(
-                "Replied attachment signed URL error:",
-                signedError,
-              );
-            }
-
-            attachmentUrl = signedData?.signedUrl ?? null;
-          }
-
-          return {
-            ...message,
-            attachment_url: attachmentUrl,
-            sender_profile: replySenderMap.get(message.sender_id) ?? null,
-          };
-        }),
-      );
+            !deletedForMe
+              ? (attachmentUrls.get(message.attachment_path) ?? null)
+              : null,
+          sender_profile: replySenderMap.get(message.sender_id) ?? null,
+        };
+      });
 
       const replyMessageMap = new Map(
         replyMessagesWithUrls.map((message) => [message.id, message]),
       );
 
-      return Promise.all(
-        messages.map(async (message) => {
-          const deletedForMe = hiddenIds.has(message.id);
+      return messages.map((message) => {
+        const deletedForMe = hiddenIds.has(message.id);
 
-          if (
-            !message.attachment_path ||
-            message.is_deleted_for_everyone ||
-            deletedForMe
-          ) {
-            return {
-              ...message,
-              sender_profile: senderMap.get(message.sender_id) ?? null,
-              deleted_for_me: deletedForMe,
-              attachment_url: null,
-              reply_to_message: message.reply_to_id
-                ? (replyMessageMap.get(message.reply_to_id) ?? null)
-                : null,
-            };
-          }
-
-          const { data: signedData, error: signedError } =
-            await supabase.storage
-              .from("chat-attachments")
-              .createSignedUrl(message.attachment_path, 3600);
-
-          if (signedError) {
-            console.error("Signed URL error:", signedError);
-          }
-
+        if (
+          !message.attachment_path ||
+          message.is_deleted_for_everyone ||
+          deletedForMe
+        ) {
           return {
             ...message,
-            sender_profile: senderMap.get(message.sender_id) ?? null,
+            sender_profile: replySenderMap.get(message.sender_id) ?? null,
             deleted_for_me: deletedForMe,
-            attachment_url: signedData?.signedUrl ?? null,
+            attachment_url: null,
             reply_to_message: message.reply_to_id
               ? (replyMessageMap.get(message.reply_to_id) ?? null)
               : null,
           };
-        }),
-      );
+        }
+
+        return {
+          ...message,
+          sender_profile: replySenderMap.get(message.sender_id) ?? null,
+          deleted_for_me: deletedForMe,
+          attachment_url: attachmentUrls.get(message.attachment_path) ?? null,
+          reply_to_message: message.reply_to_id
+            ? (replyMessageMap.get(message.reply_to_id) ?? null)
+            : null,
+        };
+      });
     },
 
     getNextPageParam: (lastPage) => {
       if (lastPage.length < PAGE_SIZE) return undefined;
 
-      return lastPage[0]?.created_at;
+      const firstMessage = lastPage[0];
+      return firstMessage
+        ? { created_at: firstMessage.created_at, id: firstMessage.id }
+        : undefined;
     },
 
     enabled: !!conversationId,
@@ -267,6 +331,52 @@ export function useMessages(conversationId: string, currentUserId?: string) {
 
 function generateTempId() {
   return `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+async function cacheSentMessages(
+  queryClient: ReturnType<typeof useQueryClient>,
+  conversationId: string,
+  currentUserId: string,
+  rows: Record<string, unknown>[],
+) {
+  const paths = rows
+    .map((row) => row.attachment_path)
+    .filter((path): path is string => typeof path === "string" && !!path);
+  const attachmentUrls = await getSignedAttachmentUrls(paths).catch((error) => {
+    console.error("Sent attachment URL signing failed:", error);
+    return new Map<string, string>();
+  });
+  const cachedMessages = queryClient.getQueryData<{
+    pages: ChatMessage[][];
+  }>(["messages", conversationId]);
+
+  for (const row of rows) {
+    const id = typeof row.id === "string" ? row.id : "";
+    if (!id) continue;
+    ensureMessageReactionCache(queryClient, id, currentUserId);
+    const cached = cachedMessages?.pages
+      .flat()
+      .find((message) => message.id === id);
+    const message = {
+      ...row,
+      id,
+      conversation_id: conversationId,
+      sender_id: currentUserId,
+      content: typeof row.content === "string" ? row.content : "",
+      attachment_url:
+        typeof row.attachment_path === "string"
+          ? (attachmentUrls.get(row.attachment_path) ??
+            cached?.attachment_url ??
+            null)
+          : null,
+      sender_profile: cached?.sender_profile ?? null,
+      reply_to_message: cached?.reply_to_message ?? null,
+      status: row.read_at ? "read" : row.delivered_at ? "delivered" : "sent",
+    } as ChatMessage;
+
+    upsertCachedMessage(queryClient, conversationId, message);
+    updateConversationPreview(queryClient, message, currentUserId);
+  }
 }
 
 export function useSendMessage(currentUserId: string) {
@@ -284,11 +394,11 @@ export function useSendMessage(currentUserId: string) {
       stickerUrl?: string | null;
     }) => {
       const {
-        data: { user },
+        data: { session },
         error: authError,
-      } = await supabase.auth.getUser();
+      } = await supabase.auth.getSession();
 
-      if (authError || !user) {
+      if (authError || !session || session.user.id !== currentUserId) {
         throw new Error("You must be logged in to send messages.");
       }
 
@@ -296,7 +406,7 @@ export function useSendMessage(currentUserId: string) {
         .from("messages")
         .insert({
           conversation_id: message.conversationId,
-          sender_id: user.id,
+          sender_id: currentUserId,
           content: message.content,
           message_type: message.messageType || "text",
           reply_to_id: message.replyToId ?? null,
@@ -429,6 +539,12 @@ export function useSendMessage(currentUserId: string) {
 
         return { ...old, pages };
       });
+
+      updateConversationPreview(
+        queryClient,
+        { ...data, conversation_id: variables.conversationId } as ChatMessage,
+        currentUserId,
+      );
     },
 
     onError: (error, variables, context) => {
@@ -473,13 +589,14 @@ export function useSendAttachment() {
       onProgress?: (uploadedBytes: number, totalBytes: number) => void;
     }) => {
       const {
-        data: { user },
+        data: { session },
         error: userError,
-      } = await supabase.auth.getUser();
+      } = await supabase.auth.getSession();
 
-      if (userError || !user) {
+      if (userError || !session) {
         throw new Error("You must be logged in to send attachments.");
       }
+      const user = session.user;
 
       const safeFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
 
@@ -492,21 +609,31 @@ export function useSendAttachment() {
 
       const isImage = file.type.startsWith("image/");
       const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
-      const isVideo = file.type.startsWith("video/") || ["mp4", "m4v", "mov", "webm", "ogv"].includes(extension);
-      const isAudio = file.type.startsWith("audio/") || ["mp3", "m4a", "aac", "wav", "ogg", "oga", "flac"].includes(extension);
-      const messageType = isImage ? "image" : isVideo ? "video" : isAudio ? "audio" : "file";
+      const isVideo =
+        file.type.startsWith("video/") ||
+        ["mp4", "m4v", "mov", "webm", "ogv"].includes(extension);
+      const isAudio =
+        file.type.startsWith("audio/") ||
+        ["mp3", "m4a", "aac", "wav", "ogg", "oga", "flac"].includes(extension);
+      const messageType = isImage
+        ? "image"
+        : isVideo
+          ? "video"
+          : isAudio
+            ? "audio"
+            : "file";
 
       if (isVideo || isAudio) {
-        const { data: { session }, error: sessionError } = await supabase.auth.getSession();
-        if (sessionError || !session) throw sessionError ?? new Error("Your session has expired. Please sign in again.");
-
         const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
         if (!supabaseUrl) throw new Error("Supabase is not configured.");
 
         await new Promise<void>((resolve, reject) => {
           const upload = new Upload(file, {
             endpoint: `${supabaseUrl}/storage/v1/upload/resumable`,
-            headers: { authorization: `Bearer ${session.access_token}`, apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "" },
+            headers: {
+              authorization: `Bearer ${session.access_token}`,
+              apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "",
+            },
             metadata: {
               bucketName: "chat-attachments",
               objectName: filePath,
@@ -515,7 +642,8 @@ export function useSendAttachment() {
             },
             chunkSize: 6 * 1024 * 1024,
             retryDelays: [0, 1000, 3000, 5000],
-            onProgress: (uploadedBytes, totalBytes) => onProgress?.(uploadedBytes, totalBytes),
+            onProgress: (uploadedBytes, totalBytes) =>
+              onProgress?.(uploadedBytes, totalBytes),
             onError: reject,
             onSuccess: () => resolve(),
           });
@@ -556,15 +684,13 @@ export function useSendAttachment() {
 
       return data;
     },
-    onSuccess: (_data, variables) => {
-      void queryClient.invalidateQueries({
-        queryKey: ["messages", variables.conversationId],
-        exact: true,
-      });
-
-      void queryClient.invalidateQueries({
-        queryKey: ["conversations"],
-      });
+    onSuccess: async (data, variables) => {
+      await cacheSentMessages(
+        queryClient,
+        variables.conversationId,
+        data.sender_id,
+        [data as Record<string, unknown>],
+      );
     },
   });
 }
@@ -581,7 +707,12 @@ function inferGroupedMediaType(file: File): "image" | "video" {
   if (mimeType.startsWith("video/")) return "video";
   const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
   if (["mp4", "m4v", "mov", "webm", "ogv"].includes(extension)) return "video";
-  if (["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif"].includes(extension)) return "image";
+  if (
+    ["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif"].includes(
+      extension,
+    )
+  )
+    return "image";
   throw new Error(`Unsupported media type for ${file.name}.`);
 }
 
@@ -606,44 +737,50 @@ export function useSendImageGroup(mediaType: GroupMediaType = "image") {
       onProgress?: (uploadedBytes: number, totalBytes: number) => void;
     }) => {
       const {
-        data: { user },
+        data: { session },
         error: authError,
-      } = await supabase.auth.getUser();
+      } = await supabase.auth.getSession();
 
-      if (authError || !user) {
-        throw new Error(`You must be logged in to send ${mediaType === "image" ? "images" : "media"}.`);
+      if (authError || !session) {
+        throw new Error(
+          `You must be logged in to send ${mediaType === "image" ? "images" : "media"}.`,
+        );
       }
+      const user = session.user;
 
       if (files.length === 0) {
-        throw new Error(`Select at least one ${mediaType === "image" ? "image" : "media file"}.`);
+        throw new Error(
+          `Select at least one ${mediaType === "image" ? "image" : "media file"}.`,
+        );
       }
 
       const mediaGroupId = generateGroupId();
 
       const uploadedPaths: string[] = [];
       const fileProgress = files.map(() => 0);
-      const totalSize = mediaType === "mixed"
-        ? files.reduce(
-            (total, file) => total + (inferGroupedMediaType(file) === "video" ? file.size : 0),
-            0,
-          )
-        : files.reduce((total, file) => total + file.size, 0);
+      const totalSize =
+        mediaType === "mixed"
+          ? files.reduce(
+              (total, file) =>
+                total +
+                (inferGroupedMediaType(file) === "video" ? file.size : 0),
+              0,
+            )
+          : files.reduce((total, file) => total + file.size, 0);
 
-      const hasVideoUploads = mediaType === "video" ||
-        (mediaType === "mixed" && files.some((file) => inferGroupedMediaType(file) === "video"));
-      const { data: { session }, error: sessionError } = hasVideoUploads
-        ? await supabase.auth.getSession()
-        : { data: { session: null }, error: null };
-      if (hasVideoUploads && (sessionError || !session)) {
-        throw sessionError ?? new Error("Your session has expired. Please sign in again.");
+      const hasVideoUploads =
+        mediaType === "video" ||
+        (mediaType === "mixed" &&
+          files.some((file) => inferGroupedMediaType(file) === "video"));
+      if (hasVideoUploads && !session.access_token) {
+        throw new Error("Your session has expired. Please sign in again.");
       }
 
       try {
         const uploadResults = await Promise.allSettled(
           files.map(async (file, index) => {
-            const fileMediaType = mediaType === "mixed"
-              ? inferGroupedMediaType(file)
-              : mediaType;
+            const fileMediaType =
+              mediaType === "mixed" ? inferGroupedMediaType(file) : mediaType;
             const safeFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
 
             const randomId = Array.from(
@@ -655,11 +792,15 @@ export function useSendImageGroup(mediaType: GroupMediaType = "image") {
 
             if (fileMediaType === "video") {
               const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-              if (!supabaseUrl || !session) throw new Error("Supabase is not configured.");
+              if (!supabaseUrl || !session)
+                throw new Error("Supabase is not configured.");
               await new Promise<void>((resolve, reject) => {
                 const upload = new Upload(file, {
                   endpoint: `${supabaseUrl}/storage/v1/upload/resumable`,
-                  headers: { authorization: `Bearer ${session.access_token}`, apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "" },
+                  headers: {
+                    authorization: `Bearer ${session.access_token}`,
+                    apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "",
+                  },
                   metadata: {
                     bucketName: "chat-attachments",
                     objectName: filePath,
@@ -670,7 +811,10 @@ export function useSendImageGroup(mediaType: GroupMediaType = "image") {
                   retryDelays: [0, 1000, 3000, 5000],
                   onProgress: (uploadedBytes) => {
                     fileProgress[index] = uploadedBytes;
-                    onProgress?.(fileProgress.reduce((sum, value) => sum + value, 0), totalSize);
+                    onProgress?.(
+                      fileProgress.reduce((sum, value) => sum + value, 0),
+                      totalSize,
+                    );
                   },
                   onError: reject,
                   onSuccess: () => resolve(),
@@ -707,7 +851,8 @@ export function useSendImageGroup(mediaType: GroupMediaType = "image") {
         );
 
         const failedUpload = uploadResults.find(
-          (result): result is PromiseRejectedResult => result.status === "rejected",
+          (result): result is PromiseRejectedResult =>
+            result.status === "rejected",
         );
         if (failedUpload) throw failedUpload.reason;
         const rows = uploadResults.flatMap((result) =>
@@ -731,15 +876,13 @@ export function useSendImageGroup(mediaType: GroupMediaType = "image") {
       }
     },
 
-    onSuccess: (_data, variables) => {
-      void queryClient.invalidateQueries({
-        queryKey: ["messages", variables.conversationId],
-        exact: true,
-      });
-
-      void queryClient.invalidateQueries({
-        queryKey: ["conversations"],
-      });
+    onSuccess: async (data, variables) => {
+      await cacheSentMessages(
+        queryClient,
+        variables.conversationId,
+        data[0]?.sender_id ?? "",
+        (data ?? []) as Record<string, unknown>[],
+      );
     },
   });
 }
@@ -1128,7 +1271,9 @@ export function useForwardMessage() {
         forwardedMessages.length > 1 &&
         forwardedMessages.every(isForwardableMedia);
       if (forwardedMessages.length > 1 && !isMediaGroup) {
-        throw new Error("Only image and video groups can be forwarded together.");
+        throw new Error(
+          "Only image and video groups can be forwarded together.",
+        );
       }
 
       const copiedPaths: string[] = [];
@@ -1149,7 +1294,9 @@ export function useForwardMessage() {
                     );
                   }
 
-                  const safeFileName = (message.attachment_name || "attachment").replace(/[^a-zA-Z0-9._-]/g, "_");
+                  const safeFileName = (
+                    message.attachment_name || "attachment"
+                  ).replace(/[^a-zA-Z0-9._-]/g, "_");
                   attachmentPath = `${targetConversationId}/${user.id}/${crypto.randomUUID()}-${safeFileName}`;
 
                   const { error: copyError } = await supabase.storage
@@ -1202,8 +1349,12 @@ export function useForwardMessage() {
             ? result.value.filter((row) => row !== null)
             : [],
         );
-        const { error } = await supabase.from("messages").insert(rows);
+        const { data: insertedRows, error } = await supabase
+          .from("messages")
+          .insert(rows)
+          .select();
         if (error) throw error;
+        return insertedRows ?? [];
       } catch (error) {
         if (copiedPaths.length > 0) {
           const { error: cleanupError } = await supabase.storage
@@ -1215,22 +1366,28 @@ export function useForwardMessage() {
         }
         throw error;
       }
-
-      return uniqueConversationIds;
     },
 
-    onSuccess: (targetConversationIds) => {
-      const targetIds = new Set(targetConversationIds);
-      void queryClient.invalidateQueries({
-        predicate: (query) =>
-          query.queryKey[0] === "messages" &&
-          typeof query.queryKey[1] === "string" &&
-          targetIds.has(query.queryKey[1]),
-      });
+    onSuccess: async (insertedRows) => {
+      const rowsByConversation = new Map<string, Record<string, unknown>[]>();
+      for (const row of insertedRows as Record<string, unknown>[]) {
+        const conversationId = row.conversation_id;
+        if (typeof conversationId !== "string") continue;
+        const rows = rowsByConversation.get(conversationId) ?? [];
+        rows.push(row);
+        rowsByConversation.set(conversationId, rows);
+      }
 
-      void queryClient.invalidateQueries({
-        queryKey: ["conversations"],
-      });
+      await Promise.all(
+        [...rowsByConversation].map(([conversationId, rows]) =>
+          cacheSentMessages(
+            queryClient,
+            conversationId,
+            String(rows[0]?.sender_id ?? ""),
+            rows,
+          ),
+        ),
+      );
     },
   });
 }

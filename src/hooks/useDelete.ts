@@ -2,19 +2,8 @@
 
 import { createClient } from "../lib";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-
-type CachedMessage = {
-  id: string;
-  is_deleted_for_everyone?: boolean;
-  deleted_for_me?: boolean;
-  [key: string]: unknown;
-};
-
-type CachedMessagePages = {
-  pages: CachedMessage[][];
-  pageParams: unknown[];
-  [key: string]: unknown;
-};
+import type { ChatConversation } from "../types";
+import { messageDeletionKey, patchCachedMessage } from "./messageCache";
 
 export function useDeleteMessage() {
   const supabase = createClient();
@@ -41,13 +30,14 @@ export function useDeleteMessage() {
       ];
 
       const {
-        data: { user },
+        data: { session },
         error: authError,
-      } = await supabase.auth.getUser();
+      } = await supabase.auth.getSession();
 
-      if (authError || !user) {
+      if (authError || !session?.user) {
         throw new Error("You must be logged in.");
       }
+      const user = session.user;
 
       if (deleteForEveryone) {
         // Only the original sender can delete for everyone.
@@ -115,46 +105,51 @@ export function useDeleteMessage() {
         mediaGroupId,
         conversationId,
         deleteForEveryone,
+        userId: user.id,
       };
     },
 
-    onSuccess: ({ messageIds, mediaGroupId, conversationId, deleteForEveryone }) => {
-      const queryKey = ["messages", conversationId];
+    onSuccess: ({ messageIds, mediaGroupId, conversationId, deleteForEveryone, userId }) => {
       const deletedIds = new Set(messageIds);
 
-      // Keep the message in the cache and mark it as deleted.
-      queryClient.setQueryData<CachedMessagePages>(queryKey, (old) => {
-        if (!old?.pages) return old;
+      if (!deleteForEveryone) {
+        for (const id of messageIds) {
+          queryClient.setQueryData(messageDeletionKey(id, userId), true);
+        }
+      }
 
-        return {
-          ...old,
-          pages: old.pages.map((page) =>
-            page.map((message) => {
-              if (!deletedIds.has(message.id)) return message;
+      for (const id of messageIds) {
+        patchCachedMessage(
+          queryClient,
+          conversationId,
+          id,
+          deleteForEveryone
+            ? {
+                is_deleted_for_everyone: true,
+                media_group_deleted: Boolean(mediaGroupId),
+              }
+            : { deleted_for_me: true },
+        );
+      }
 
-              return deleteForEveryone
-                ? {
-                    ...message,
-                    is_deleted_for_everyone: true,
-                    media_group_deleted: Boolean(mediaGroupId),
-                  }
-                : {
-                    ...message,
-                    deleted_for_me: true,
-                  };
-            }),
+      // Refresh only the conversation summary when this deletion affects its
+      // latest message; otherwise the cached sidebar preview is still valid.
+      const deletedLatestMessage = queryClient
+        .getQueriesData<ChatConversation[]>({ queryKey: ["conversations"] })
+        .some(([, conversations]) =>
+          conversations?.some(
+            (conversation) =>
+              conversation.id === conversationId &&
+              !!conversation.last_message_id &&
+              deletedIds.has(conversation.last_message_id),
           ),
-        };
-      });
+        );
 
-      void queryClient.invalidateQueries({
-        queryKey,
-        exact: true,
-      });
-
-      void queryClient.invalidateQueries({
-        queryKey: ["conversations"],
-      });
+      if (deletedLatestMessage) {
+        void queryClient.invalidateQueries({
+          queryKey: ["conversations"],
+        });
+      }
     },
   });
 }

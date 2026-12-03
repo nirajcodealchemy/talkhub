@@ -1,5 +1,7 @@
 import { createClient } from "../lib";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { ChatConversation, ChatMessage } from "../types";
+import { patchCachedMessage } from "./messageCache";
 
 export function useEditMessage() {
   const supabase = createClient();
@@ -17,13 +19,14 @@ export function useEditMessage() {
       conversationId: string;
     }) => {
       const {
-        data: { user },
+        data: { session },
         error: authError,
-      } = await supabase.auth.getUser();
+      } = await supabase.auth.getSession();
 
-      if (authError || !user) {
+      if (authError || !session?.user) {
         throw new Error("You must be logged in.");
       }
+      const user = session.user;
 
       const { data, error } = await supabase
         .from("messages")
@@ -43,11 +46,18 @@ export function useEditMessage() {
     },
 
     onSuccess: (updatedMessage, variables) => {
+      patchCachedMessage(
+        queryClient,
+        variables.conversationId,
+        updatedMessage.id,
+        updatedMessage as Partial<ChatMessage>,
+      );
+
       // Keep the sidebar preview in sync immediately when the edited message
       // is the latest message in this conversation.
-      queryClient.setQueriesData(
+      queryClient.setQueriesData<ChatConversation[]>(
         { queryKey: ["conversations"] },
-        (oldData: any[] | undefined) => {
+        (oldData) => {
           if (!oldData) return oldData;
 
           return oldData.map((conversation) => {
@@ -67,13 +77,6 @@ export function useEditMessage() {
         },
       );
 
-      void queryClient.invalidateQueries({
-        queryKey: ["messages", variables.conversationId],
-      });
-
-      void queryClient.invalidateQueries({
-        queryKey: ["conversations"],
-      });
     },
   });
 }

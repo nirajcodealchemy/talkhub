@@ -4,12 +4,13 @@ import { useMemo } from "react";
 import { createClient } from "@/src/lib";
 import { getAvatarUrl } from "@/src/utils";
 import { ConversationSummary } from "../types";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useOnlineUsers } from "./useOnlineUsers";
 import { useRealtimeConversations } from "./useRealtimeChat";
 
 export function useConversations(userId: string) {
   const supabase = useMemo(() => createClient(), []);
+  const queryClient = useQueryClient();
 
   const onlineUserIds = useOnlineUsers(userId);
 
@@ -77,6 +78,10 @@ export function useConversations(userId: string) {
         : { data: [], error: null };
 
       if (profilesError) throw profilesError;
+
+      (profiles ?? []).forEach((profile) => {
+        queryClient.setQueryData(["profile", profile.id], profile);
+      });
 
       // 4. Group members by conversation.
       const membersByConversation = new Map<

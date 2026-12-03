@@ -1,4 +1,4 @@
-import { createClient } from "@/src/lib";
+import { getSignedAttachmentUrl } from "@/src/utils/signedAttachmentUrls";
 
 type WritableFile = {
   write: (data: Blob) => Promise<void>;
@@ -107,16 +107,7 @@ export async function saveBlobAs(
 }
 
 export async function refreshAttachmentUrl(attachmentPath: string) {
-  const supabase = createClient();
-  const { data, error } = await supabase.storage
-    .from("chat-attachments")
-    .createSignedUrl(attachmentPath, 3600);
-
-  if (error || !data?.signedUrl) {
-    throw error ?? new Error("Unable to refresh attachment URL.");
-  }
-
-  return data.signedUrl;
+  return getSignedAttachmentUrl(attachmentPath, true);
 }
 
 export async function downloadAttachment(url: string, filename: string) {

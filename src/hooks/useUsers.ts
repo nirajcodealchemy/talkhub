@@ -4,6 +4,7 @@ import { useEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { QUERY_KEYS } from "../lib";
 import { ChatUser } from "../types";
+import type { ChatConversation, ChatMessage } from "../types";
 import { createClient } from "@/src/lib";
 
 export function useUsers(currentUserId?: string) {
@@ -23,13 +24,13 @@ export function useUsers(currentUserId?: string) {
     queryFn: async () => {
       // Confirm the browser client has the expected authenticated user.
       const {
-        data: { user },
+        data: { session },
         error: authError,
-      } = await supabase.auth.getUser();
+      } = await supabase.auth.getSession();
 
       if (authError) throw authError;
 
-      if (!user || user.id !== currentUserId) {
+      if (!session?.user || session.user.id !== currentUserId) {
         throw new Error("Authentication is not ready for loading users.");
       }
 
@@ -43,8 +44,10 @@ export function useUsers(currentUserId?: string) {
       return (data ?? []) as ChatUser[];
     },
 
-    staleTime: 0,
-    refetchOnMount: "always",
+    staleTime: 2 * 60_000,
+    gcTime: 15 * 60_000,
+    refetchOnMount: true,
+    refetchOnWindowFocus: false,
     retry: 1,
   });
 
@@ -62,29 +65,116 @@ export function useUsers(currentUserId?: string) {
           schema: "public",
           table: "profiles",
         },
-        () => {
+        (payload) => {
           if (!active) return;
 
-          void queryClient.invalidateQueries({
-            queryKey,
+          const profile = (payload.eventType === "DELETE"
+            ? payload.old
+            : payload.new) as ChatUser;
+          if (!profile.id) return;
+
+          if (payload.eventType === "DELETE") {
+            queryClient.removeQueries({ queryKey: ["profile", profile.id], exact: true });
+            queryClient.setQueryData<ChatUser[]>(queryKey, (users) =>
+              users?.filter((user) => user.id !== profile.id),
+            );
+            queryClient.setQueriesData<ChatConversation[]>(
+              { queryKey: ["conversations"] },
+              (conversations) => conversations?.map((conversation) => ({
+                ...conversation,
+                group_members: conversation.group_members?.map((member) =>
+                  member.id === profile.id
+                    ? { ...member, username: null, full_name: null, avatar_url: null }
+                    : member,
+                ),
+              })),
+            );
+            queryClient.setQueriesData(
+              { queryKey: ["messages"] },
+              (cached: unknown) => {
+                const pages = (cached as { pages?: ChatMessage[][] } | undefined)?.pages;
+                if (!pages) return cached;
+                return {
+                  ...(cached as object),
+                  pages: pages.map((page) => page.map((message) =>
+                    message.sender_id === profile.id
+                      ? {
+                          ...message,
+                          sender_profile: {
+                            id: profile.id,
+                            username: null,
+                            full_name: null,
+                            avatar_url: null,
+                          },
+                        }
+                      : message,
+                  )),
+                };
+              },
+            );
+            return;
+          }
+
+          queryClient.setQueryData(["profile", profile.id], profile);
+          queryClient.setQueryData<ChatUser[]>(queryKey, (users) => {
+            if (!users) return users;
+            const exists = users.some((user) => user.id === profile.id);
+            const next = exists
+              ? users.map((user) => user.id === profile.id ? { ...user, ...profile } : user)
+              : [...users, profile];
+            return next.sort((first, second) =>
+              (first.full_name ?? "").localeCompare(second.full_name ?? ""),
+            );
           });
+          queryClient.setQueriesData<ChatConversation[]>(
+            { queryKey: ["conversations"] },
+            (conversations) => conversations?.map((conversation) => ({
+              ...conversation,
+              group_members: conversation.group_members?.map((member) =>
+                member.id === profile.id
+                  ? {
+                      ...member,
+                      username: profile.username,
+                      full_name: profile.full_name,
+                      avatar_url: profile.avatar_url,
+                    }
+                  : member,
+              ),
+              ...(conversation.other_user_id === profile.id
+                ? {
+                    other_user_username: profile.username ?? "",
+                    other_user_avatar: profile.avatar_url ?? "",
+                    name: profile.full_name || profile.username || "User",
+                  }
+                : {}),
+            })),
+          );
+          queryClient.setQueriesData(
+            { queryKey: ["messages"] },
+            (cached: unknown) => {
+              const pages = (cached as { pages?: ChatMessage[][] } | undefined)?.pages;
+              if (!pages) return cached;
+              return {
+                ...(cached as object),
+                pages: pages.map((page) => page.map((message) =>
+                  message.sender_id === profile.id
+                    ? { ...message, sender_profile: profile }
+                    : message,
+                )),
+              };
+            },
+          );
         },
       )
       .subscribe((status) => {
-        // Refetch after the listener is ready, so changes that happened
-        // during initial loading are not left out of the list.
-        if (active && status === "SUBSCRIBED") {
-          void queryClient.invalidateQueries({
-            queryKey,
-          });
-        }
+        if (active) console.log("Profiles realtime status:", status);
       });
 
     return () => {
       active = false;
       void supabase.removeChannel(channel);
     };
-  }, [currentUserId, queryClient, supabase]);
+  }, [currentUserId, queryClient, queryKey, supabase]);
 
   return usersQuery;
 }

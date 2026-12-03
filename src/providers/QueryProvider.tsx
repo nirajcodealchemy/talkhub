@@ -8,7 +8,16 @@ export default function QueryProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const [queryClient] = useState(() => new QueryClient());
+  const [queryClient] = useState(() => {
+    const client = new QueryClient();
+    const relatedMessageCacheDefaults = {
+      staleTime: Infinity,
+      gcTime: 15 * 60_000,
+    };
+    client.setQueryDefaults(["message-deletion"], relatedMessageCacheDefaults);
+    client.setQueryDefaults(["message-reactions"], relatedMessageCacheDefaults);
+    return client;
+  });
 
   return (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>

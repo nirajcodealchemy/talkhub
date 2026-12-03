@@ -22,7 +22,6 @@ import {
   useSendAttachment,
   useForwardMessage,
   useSendImageGroup,
-  useRealtimeMessages,
   useCreateDirectConversation,
 } from "@/src/hooks";
 
@@ -130,8 +129,6 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
     () => messagesData?.pages.slice().reverse().flat() ?? [],
     [messagesData],
   );
-
-  useRealtimeMessages(selectedId || null, currentUserId);
 
   const markConversationRead = useCallback(
     async (conversationId: string) => {
