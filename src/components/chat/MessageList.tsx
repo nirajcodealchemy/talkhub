@@ -3,13 +3,23 @@
 import MessageItem from "./MessageItem";
 import { useTranslations } from "next-intl";
 import { ArrowDown, Loader2 } from "lucide-react";
-import { GroupMember, MessageListProps, RenderMessage } from "@/src/types";
+import { ChatMessage, GroupMember, MessageListProps, RenderMessage } from "@/src/types";
 import { useLayoutEffect, useMemo, useRef, useEffect, useState } from "react";
 
 function getDateKey(dateString: string) {
   const date = new Date(dateString);
 
   return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+function getGroupedMediaType(message: ChatMessage): "image" | "video" | null {
+  const mimeType = message.attachment_type?.split(";")[0]?.trim().toLowerCase();
+  if (mimeType?.startsWith("video/")) return "video";
+  if (mimeType?.startsWith("image/")) return "image";
+  if (message.message_type === "video" || message.message_type === "image") {
+    return message.message_type;
+  }
+  return null;
 }
 
 function getDateLabel(
@@ -117,7 +127,7 @@ export default function MessageList({
       document.removeEventListener("fullscreenchange", handleFullscreenChange);
     };
   }, []);
-  // Combine image rows belonging to the same group.
+  // Combine image and video rows that share a media group ID.
   const renderedMessages = useMemo(() => {
     const result: RenderMessage[] = [];
     const processedGroups = new Set<string>();
@@ -126,17 +136,16 @@ export default function MessageList({
       const isDeleted =
         message.is_deleted_for_everyone || message.deleted_for_me;
 
-      // Delete-for-me removes grouped images from this user's gallery instead
-      // of leaving one tombstone per image.
+      // Delete-for-me removes a grouped attachment from this user's gallery.
       if (
-        message.message_type === "image" &&
+        getGroupedMediaType(message) !== null &&
         message.deleted_for_me &&
         message.media_group_id
       ) {
         return;
       }
 
-      if (message.message_type === "image" && message.is_deleted_for_everyone) {
+      if (getGroupedMediaType(message) !== null && message.is_deleted_for_everyone) {
         const deletedGroupId = message.media_group_id;
         if (deletedGroupId) {
           if (processedGroups.has(deletedGroupId)) return;
@@ -146,7 +155,10 @@ export default function MessageList({
           );
           const wholeGroupDeleted =
             deletedGroup.length > 0 &&
-            deletedGroup.every((item) => item.is_deleted_for_everyone);
+            deletedGroup.every(
+              (item) =>
+                item.is_deleted_for_everyone && item.media_group_deleted,
+            );
 
           if (wholeGroupDeleted) {
             processedGroups.add(deletedGroupId);
@@ -170,7 +182,9 @@ export default function MessageList({
       }
 
       const groupId =
-        message.message_type === "image" ? message.media_group_id : null;
+        getGroupedMediaType(message)
+          ? message.media_group_id
+          : null;
 
       if (!groupId) {
         result.push({
@@ -187,10 +201,18 @@ export default function MessageList({
       const groupMessages = messages.filter(
         (item) =>
           item.media_group_id === groupId &&
-          item.message_type === "image" &&
+          getGroupedMediaType(item) !== null &&
           !item.is_deleted_for_everyone &&
           !item.deleted_for_me,
       );
+      if (groupMessages.some((item) => item.media_group_order != null)) {
+        groupMessages.sort(
+          (first, second) =>
+            (first.media_group_order ?? Number.MAX_SAFE_INTEGER) -
+              (second.media_group_order ?? Number.MAX_SAFE_INTEGER) ||
+            messages.indexOf(first) - messages.indexOf(second),
+        );
+      }
 
       result.push({
         key: groupId,

@@ -13,6 +13,7 @@ import {
   ForwardRecipient,
 } from "@/src/types";
 import ForwardMessageModal from "@/src/components/modal/ForwardMessageModal";
+import MediaUploadProgressModal from "@/src/components/modal/MediaUploadProgressModal";
 import {
   useUsers,
   useMessages,
@@ -26,6 +27,17 @@ import {
 } from "@/src/hooks";
 
 export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
+  const [mediaUpload, setMediaUpload] = useState<{
+    file: File;
+    uploaded: number;
+    total: number;
+    error: string | null;
+    kind?: "video" | "audio";
+    replyToId?: string | null;
+    retry?: () => Promise<void>;
+  } | null>(null);
+  const mediaUploadLock = useRef(false);
+  const clearComposerRef = useRef<(() => void) | null>(null);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [messageToForward, setMessageToForward] = useState<ChatMessage | null>(
     null,
@@ -55,6 +67,8 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   const { mutateAsync: sendMessage } = useSendMessage(currentUserId);
   const { mutateAsync: sendAttachment } = useSendAttachment();
   const { mutateAsync: sendImageGroup } = useSendImageGroup();
+  const { mutateAsync: sendVideoGroup } = useSendImageGroup("video");
+  const { mutateAsync: sendMixedMediaGroup } = useSendImageGroup("mixed");
 
   const { mutateAsync: createDirectConversation } =
     useCreateDirectConversation();
@@ -72,6 +86,9 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   const readRequestsRef = useRef(new Set<string>());
   const failedReadRequestsRef = useRef(new Set<string>());
   const messageInputRef = useRef<HTMLTextAreaElement>(null);
+  const handleClearComposerReady = useCallback((clear: (() => void) | null) => {
+    clearComposerRef.current = clear;
+  }, []);
 
   useEffect(() => {
     if (previousUserId.current === currentUserId) return;
@@ -314,15 +331,46 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   async function handleAttachment(file: File, replyToId?: string | null) {
     if (!selectedId || !file) return;
 
+    const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+    const isVideo =
+      file.type.startsWith("video/") ||
+      ["mp4", "m4v", "mov", "webm", "ogv"].includes(ext);
+    const isAudio =
+      file.type.startsWith("audio/") ||
+      ["mp3", "m4a", "aac", "wav", "ogg", "oga", "flac"].includes(ext);
+    if (mediaUploadLock.current) return;
+    mediaUploadLock.current = true;
+    let uploadedBytes = 0;
+    if (isVideo || isAudio) setMediaUpload({ file, uploaded: 0, total: file.size, error: null, kind: isVideo ? "video" : "audio", replyToId });
+
     try {
       await sendAttachment({
         conversationId: selectedId,
         file,
         replyToId,
+        onProgress: (uploaded, total) => {
+          uploadedBytes = uploaded;
+          if (isVideo || isAudio) {
+            setMediaUpload({ file, uploaded, total, error: null, kind: isVideo ? "video" : "audio", replyToId });
+          }
+        },
       });
+      if (isVideo || isAudio) setMediaUpload(null);
     } catch (error) {
       console.error("Attachment upload failed:", error);
+      if (isVideo || isAudio) {
+        setMediaUpload({
+          file,
+          uploaded: uploadedBytes,
+          total: file.size,
+          error: error instanceof Error ? error.message : "Upload failed. Please try again.",
+          kind: isVideo ? "video" : "audio",
+          replyToId,
+        });
+      }
       throw error;
+    } finally {
+      mediaUploadLock.current = false;
     }
   }
 
@@ -344,6 +392,104 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
     } catch (error) {
       console.error("Image group upload failed:", error);
       throw error;
+    }
+  }
+
+  async function handleVideoAttachments(
+    files: File[],
+    caption?: string,
+    replyToId?: string | null,
+  ) {
+    if (!selectedId || files.length < 2) return;
+    if (mediaUploadLock.current) return;
+    mediaUploadLock.current = true;
+    const total = files.reduce((sum, file) => sum + file.size, 0);
+    let uploaded = 0;
+    setMediaUpload({ file: files[0], uploaded: 0, total, error: null, kind: "video", replyToId });
+
+    try {
+      await sendVideoGroup({
+        conversationId: selectedId,
+        files,
+        caption,
+        replyToId,
+        onProgress: (loaded, allBytes) => {
+          uploaded = loaded;
+          setMediaUpload({ file: files[0], uploaded: loaded, total: allBytes, error: null, kind: "video", replyToId });
+        },
+      });
+      setMediaUpload(null);
+    } catch (error) {
+      console.error("Video group upload failed:", error);
+      setMediaUpload({
+        file: files[0],
+        uploaded,
+        total,
+        error: error instanceof Error ? error.message : "Video upload failed. Please try again.",
+        kind: "video",
+        replyToId,
+        retry: () => handleVideoAttachments(files, caption, replyToId),
+      });
+      throw error;
+    } finally {
+      mediaUploadLock.current = false;
+    }
+  }
+
+  async function handleMixedMediaAttachments(
+    files: File[],
+    caption?: string,
+    replyToId?: string | null,
+  ) {
+    if (!selectedId || files.length < 2 || mediaUploadLock.current) return;
+    mediaUploadLock.current = true;
+    const total = files.reduce((sum, file) => sum + file.size, 0);
+    let uploaded = 0;
+    setMediaUpload({
+      file: files[0],
+      uploaded: 0,
+      total,
+      error: null,
+      kind: "video",
+      replyToId,
+    });
+
+    try {
+      await sendMixedMediaGroup({
+        conversationId: selectedId,
+        files,
+        caption,
+        replyToId,
+        onProgress: (loaded, allBytes) => {
+          uploaded = loaded;
+          setMediaUpload({
+            file: files[0],
+            uploaded: loaded,
+            total: allBytes,
+            error: null,
+            kind: "video",
+            replyToId,
+          });
+        },
+      });
+      setMediaUpload(null);
+    } catch (error) {
+      console.error("Mixed media group upload failed:", error);
+      setMediaUpload({
+        file: files[0],
+        uploaded,
+        total,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Media upload failed. Please try again.",
+        kind: "video",
+        replyToId,
+        retry: () => handleMixedMediaAttachments(files, caption, replyToId),
+      });
+      throw error;
+    } finally {
+      mediaUploadLock.current = false;
     }
   }
 
@@ -446,6 +592,9 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
               setSelectedId("");
             }}
             onAttachments={handleAttachments}
+            onVideoAttachments={handleVideoAttachments}
+            onMixedMediaAttachments={handleMixedMediaAttachments}
+            onClearComposerReady={handleClearComposerReady}
             onLoadOlder={() => fetchNextPage()}
             isLoadingOlder={isFetchingNextPage}
             conversation={conversationWithMessages}
@@ -473,6 +622,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
       </div>
       <ForwardMessageModal
         message={messageToForward}
+        groupMessages={groupMessagesToForward}
         conversations={conversations}
         users={users}
         currentUserId={currentUserId}
@@ -484,6 +634,17 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
           setGroupMessagesToForward(null);
         }}
         onForward={handleForwardMessage}
+      />
+      <MediaUploadProgressModal
+        upload={mediaUpload}
+        onRetry={() => {
+          if (!mediaUpload) return;
+          const retry = mediaUpload.retry
+            ? mediaUpload.retry()
+            : handleAttachment(mediaUpload.file, mediaUpload.replyToId);
+          void retry.then(() => clearComposerRef.current?.()).catch(() => {});
+        }}
+        onClose={() => setMediaUpload(null)}
       />
     </ChatLayout>
   );

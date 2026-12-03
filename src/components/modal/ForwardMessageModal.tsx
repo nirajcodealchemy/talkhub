@@ -12,6 +12,7 @@ import Image from "next/image";
 
 type ForwardMessageModalProps = {
   message: ChatMessage | null;
+  groupMessages?: ChatMessage[] | null;
   conversations: ChatConversation[];
   users: ChatUser[];
   currentUserId: string;
@@ -27,6 +28,7 @@ type ForwardMessageModalProps = {
 
 export default function ForwardMessageModal({
   message,
+  groupMessages,
   conversations,
   users,
   currentUserId,
@@ -179,9 +181,30 @@ export default function ForwardMessageModal({
               Message preview
             </p>
 
-            <p className="line-clamp-3 whitespace-pre-wrap break-words text-sm text-foreground">
-              {message.content || "Attachment"}
-            </p>
+            {groupMessages && groupMessages.length > 1 ? (
+              <>
+                <p className="mb-2 text-sm font-medium text-foreground">
+                  {groupMessages.length} media items
+                </p>
+                <div className="chat-scrollbar max-h-36 space-y-1 overflow-y-auto">
+                  {groupMessages.map((item, index) => {
+                    const mimeType = item.attachment_type?.split(";")[0] ?? "";
+                    const isVideo = item.message_type === "video" || mimeType.startsWith("video/");
+                    const label = isVideo ? "Video" : item.message_type === "image" || mimeType.startsWith("image/") ? "Image" : "Attachment";
+                    return (
+                      <div key={item.id} className="flex min-w-0 items-center gap-2 rounded-md bg-background/70 px-2 py-1.5">
+                        <span className="w-10 shrink-0 text-xs font-medium text-muted-foreground">{index + 1}. {label}</span>
+                        <span className="truncate text-xs text-foreground">{item.attachment_name || item.content || label}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <p className="line-clamp-3 whitespace-pre-wrap break-words text-sm text-foreground">
+                {message.content || "Attachment"}
+              </p>
+            )}
           </div>
 
           {/* Search Conversations */}

@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useCallback, useRef, useState } from "react";
-import { MessageItemProps } from "@/src/types";
+import { ChatMessage, MessageItemProps } from "@/src/types";
 import { useDeleteMessage } from "@/src/hooks";
 import { Ban, Check, CheckCheck } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
@@ -12,7 +12,9 @@ import {
   MessageTextContent,
   DeleteMessageModal,
   MessageImageGallery,
+  MessageMixedMediaGallery,
   MessageMediaPreview,
+  MessageVideoGallery,
   MessageStickerPreview,
 } from "./message";
 import {
@@ -20,6 +22,16 @@ import {
   useMessageReactions,
   useSaveMessageReaction,
 } from "@/src/hooks/useMessageReaction";
+
+function getMessageMediaKind(message: ChatMessage): "image" | "video" | null {
+  const mimeType = message.attachment_type?.split(";")[0]?.trim().toLowerCase();
+  if (mimeType?.startsWith("video/")) return "video";
+  if (mimeType?.startsWith("image/")) return "image";
+  if (message.message_type === "video" || message.message_type === "image") {
+    return message.message_type;
+  }
+  return null;
+}
 
 export default function MessageItem({
   message,
@@ -80,10 +92,21 @@ export default function MessageItem({
   const isDelivered =
     isRead || !!message.delivered_at || message.status === "delivered";
 
+  const isMixedMediaGroup = Boolean(
+    groupMessages?.some((item) => getMessageMediaKind(item) === "image") &&
+      groupMessages?.some((item) => getMessageMediaKind(item) === "video"),
+  );
   const isImageGroup =
-    message.message_type === "image" &&
+    getMessageMediaKind(message) === "image" &&
     !!groupMessages &&
-    groupMessages.length > 1;
+    groupMessages.length > 1 &&
+    !isMixedMediaGroup;
+  const isVideoGroup =
+    getMessageMediaKind(message) === "video" &&
+    !!groupMessages &&
+    groupMessages.length > 1 &&
+    !isMixedMediaGroup;
+  const isMediaGroup = isImageGroup || isVideoGroup || isMixedMediaGroup;
 
   const isDeleted = message.is_deleted_for_everyone || message.deleted_for_me;
 
@@ -108,7 +131,7 @@ export default function MessageItem({
     setDeleteError("");
     const isDeletingWholeGroup =
       messageIds === undefined &&
-      message.message_type === "image" &&
+      ["image", "video"].includes(message.message_type || "") &&
       Boolean(message.media_group_id);
     setDeleteTargetMessageIds(
       messageIds ??
@@ -184,9 +207,7 @@ export default function MessageItem({
           quickReactions={quickReactions}
           onReply={() => onReply(message)}
           onDelete={handleOpenDeleteModal}
-          onForward={() =>
-            onForward(message, isImageGroup ? groupMessages : undefined)
-          }
+          onForward={() => onForward(message, isMediaGroup ? groupMessages : undefined)}
           onDownloadGroup={async () => {
             await downloadAllImagesRef.current?.();
           }}
@@ -204,7 +225,7 @@ export default function MessageItem({
               : "bg-conversation-item-bg text-foreground"
           } ${
             ["image", "video", "audio"].includes(message.message_type || "")
-              ? isImageGroup
+              ? isMediaGroup
                 ? "px-1 py-1 rounded-[12px]"
                 : "px-1 pb-2 pt-1 rounded-[12px]"
               : "px-4 py-2.5 rounded-[18px]"
@@ -328,7 +349,7 @@ export default function MessageItem({
                 <p className="mb-1 text-xs italic opacity-70">Forwarded</p>
               )}
               {/* Image message */}
-              {message.message_type === "image" && (
+              {getMessageMediaKind(message) === "image" && !isMixedMediaGroup && (
                 <MessageImageGallery
                   isMine={isMine}
                   message={message}
@@ -361,8 +382,28 @@ export default function MessageItem({
                   <MessageTextContent message={message} isMine={isMine} />
                 )}
 
-              {(message.message_type === "video" ||
-                message.message_type === "audio") && (
+              {isMixedMediaGroup && (
+                <MessageMixedMediaGallery
+                  groupMessages={groupMessages ?? [message]}
+                  isMine={isMine}
+                  onRequestDeleteAttachment={(attachmentId) =>
+                    handleOpenDeleteModal([attachmentId])
+                  }
+                  onVideoFullscreenStart={onVideoFullscreenStart}
+                />
+              )}
+              {getMessageMediaKind(message) === "video" && !isMixedMediaGroup && (
+                <MessageVideoGallery
+                  message={message}
+                  groupMessages={groupMessages}
+                  isMine={isMine}
+                  onRequestDeleteAttachment={(attachmentId) =>
+                    handleOpenDeleteModal([attachmentId])
+                  }
+                  onVideoFullscreenStart={onVideoFullscreenStart}
+                />
+              )}
+              {message.message_type === "audio" && (
                 <MessageMediaPreview
                   message={message}
                   isMine={isMine}

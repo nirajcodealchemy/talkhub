@@ -7,6 +7,7 @@ import { useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ChatConversation } from "@/src/types/chat";
 import { GroupInfoPanelProps, Tab } from "@/src/types/group";
+import { toast } from "@/src/lib/toast";
 import ConfirmationModal from "../modal/ConfirmationModal";
 import {
   useBanGroupMember,
@@ -188,13 +189,13 @@ export default function GroupInfoPanel({
     if (!file) return;
 
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-      alert("Please select a JPG, PNG, or WEBP image.");
+      toast.error("Please select a JPG, PNG, or WEBP image.");
       event.target.value = "";
       return;
     }
 
     if (file.size > 5 * 1024 * 1024) {
-      alert("Image size must be less than 5 MB.");
+      toast.error("Image size must be less than 5 MB.");
       event.target.value = "";
       return;
     }
@@ -266,7 +267,7 @@ export default function GroupInfoPanel({
       }
     } catch (error) {
       console.error("Failed to update group avatar:", error);
-      alert(
+      toast.error(
         error instanceof Error
           ? error.message
           : "Failed to update group avatar.",

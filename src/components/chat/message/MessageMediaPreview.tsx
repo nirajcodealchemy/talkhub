@@ -1,8 +1,21 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatMessage } from "@/src/types/chat";
 import { refreshAttachmentUrl } from "./attachmentDownload";
+import {
+  claimMediaPlayback,
+  registerMediaPlayer,
+  releaseMediaPlayback,
+} from "./mediaPlaybackManager";
+import {
+  downloadMediaForViewing,
+  getAttachmentMediaKey,
+  getMediaDownloadState,
+  hydrateDownloadedMedia,
+  useAttachmentMediaStates,
+} from "./mediaDownload";
+import { getVideoPreviewStyle } from "./videoPreviewLayout";
 import {
   CircleAlert,
   Download,
@@ -15,6 +28,9 @@ import {
 type Props = {
   message: ChatMessage;
   isMine: boolean;
+  sourceUrl?: string;
+  initialAspectRatio?: number;
+  viewerMode?: boolean;
   onVideoFullscreenStart?: () => void;
 };
 
@@ -30,9 +46,35 @@ const formatTime = (seconds: number) => {
 export default function MessageMediaPreview({
   message,
   isMine,
+  sourceUrl,
+  initialAspectRatio,
+  viewerMode = false,
   onVideoFullscreenStart,
 }: Props) {
   const mediaRef = useRef<HTMLMediaElement | null>(null);
+  const viewerMediaRef = useRef<HTMLVideoElement | null>(null);
+  const playerId = `${message.id}:inline`;
+  const viewerPlayerId = `${message.id}:viewer`;
+  const setMediaRef = useCallback(
+    (node: HTMLMediaElement | null) => {
+      if (!node && mediaRef.current && !mediaRef.current.paused) {
+        mediaRef.current.pause();
+      }
+      mediaRef.current = node;
+      registerMediaPlayer(playerId, node);
+    },
+    [playerId],
+  );
+  const setViewerMediaRef = useCallback(
+    (node: HTMLVideoElement | null) => {
+      if (!node && viewerMediaRef.current && !viewerMediaRef.current.paused) {
+        viewerMediaRef.current.pause();
+      }
+      viewerMediaRef.current = node;
+      registerMediaPlayer(viewerPlayerId, node);
+    },
+    [viewerPlayerId],
+  );
 
   const [refreshedAttachment, setRefreshedAttachment] = useState<{
     baseUrl: string | null;
@@ -45,13 +87,30 @@ export default function MessageMediaPreview({
   const [playbackError, setPlaybackError] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isVideoViewerOpen, setIsVideoViewerOpen] = useState(false);
+  const [videoAspectRatio, setVideoAspectRatio] =
+    useState<number | undefined>(initialAspectRatio);
   const url =
-    refreshedAttachment &&
+    sourceUrl ||
+    (refreshedAttachment &&
     refreshedAttachment.baseUrl === (message.attachment_url ?? null)
       ? refreshedAttachment.url
-      : message.attachment_url;
+      : message.attachment_url);
 
   const isVideo = message.message_type === "video";
+  const isAudio = message.message_type === "audio";
+  const mediaKey = getAttachmentMediaKey(message);
+  const mediaStates = useAttachmentMediaStates([mediaKey]);
+  void mediaStates;
+  const audioDownloadState = getMediaDownloadState(mediaKey);
+  const audioIsDownloaded = isMine || audioDownloadState.status === "downloaded";
+  const mediaSourceUrl =
+    isAudio && !isMine
+      ? audioDownloadState.localUrl || url
+      : url;
+
+  useEffect(() => {
+    if (isAudio) hydrateDownloadedMedia(mediaKey);
+  }, [isAudio, mediaKey]);
 
   useEffect(() => {
     if (url || !message.attachment_path) return;
@@ -108,10 +167,11 @@ export default function MessageMediaPreview({
 
   const togglePlayback = async () => {
     const media = mediaRef.current;
-    if (!media) return;
+    if (!media || (isAudio && !audioIsDownloaded)) return;
 
     if (media.paused) {
       try {
+        claimMediaPlayback(playerId, media);
         await media.play();
       } catch (error) {
         console.error("Media playback failed:", error);
@@ -123,14 +183,13 @@ export default function MessageMediaPreview({
   };
 
   const handleDownload = () => {
-    if (!url) return;
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "";
-    a.rel = "noopener";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    if (!isAudio || !url || audioDownloadState.status === "downloading") return;
+    void downloadMediaForViewing(
+      mediaKey,
+      url,
+      message.attachment_name || "audio",
+      message.attachment_size ?? 0,
+    ).catch((error) => console.error("Audio download failed:", error));
   };
 
   const openVideoFullscreen = async () => {
@@ -155,7 +214,7 @@ export default function MessageMediaPreview({
     }
   };
 
-  if (!url) {
+  if (!mediaSourceUrl) {
     return (
       <div
         role={playbackError ? "alert" : "status"}
@@ -180,7 +239,10 @@ export default function MessageMediaPreview({
     return (
       <>
         {/* Normal video preview in the chat */}
-        <div className="group relative w-[min(360px,65vw)] max-w-full overflow-hidden rounded-xl bg-black">
+        <div
+          style={viewerMode ? undefined : getVideoPreviewStyle(videoAspectRatio)}
+          className={`group relative flex max-w-full items-center justify-center overflow-hidden ${viewerMode ? "max-h-[80vh] w-[min(88vw,80rem)]" : "rounded-xl bg-black"}`}
+        >
           <button
             type="button"
             onClick={(event) => {
@@ -189,31 +251,42 @@ export default function MessageMediaPreview({
               void openVideoFullscreen();
             }}
             aria-label="Open video fullscreen"
-            className="absolute bottom-3 right-3 z-10 flex size-9 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80"
+            className="absolute cursor-pointer bottom-3 right-3 z-10 flex size-9 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80"
           >
             <Maximize size={18} />
           </button>
           <video
-            ref={(node) => {
-              mediaRef.current = node;
-            }}
-            key={url}
-            src={url}
+            ref={setMediaRef}
+            key={mediaSourceUrl!}
+            src={mediaSourceUrl!}
             controls={false}
             playsInline
             preload="metadata"
             onError={() => void handleMediaError()}
             onLoadedMetadata={(event) => {
               setDuration(event.currentTarget.duration || 0);
+              const { videoWidth, videoHeight } = event.currentTarget;
+              if (videoWidth > 0 && videoHeight > 0) {
+                setVideoAspectRatio(videoWidth / videoHeight);
+              }
               setPlaybackError(false);
             }}
             onTimeUpdate={(event) =>
               setCurrentTime(event.currentTarget.currentTime)
             }
-            onPlay={() => setIsPlaying(true)}
-            onPause={() => setIsPlaying(false)}
-            onEnded={() => setIsPlaying(false)}
-            className="block max-h-80 w-full object-contain"
+            onPlay={(event) => {
+              claimMediaPlayback(playerId, event.currentTarget);
+              setIsPlaying(true);
+            }}
+            onPause={(event) => {
+              releaseMediaPlayback(playerId, event.currentTarget);
+              setIsPlaying(false);
+            }}
+            onEnded={(event) => {
+              releaseMediaPlayback(playerId, event.currentTarget);
+              setIsPlaying(false);
+            }}
+            className={`block object-contain ${viewerMode ? "max-h-[80vh] max-w-full" : "max-h-80 w-full"}`}
           />
 
           {/* Play button when paused */}
@@ -222,7 +295,7 @@ export default function MessageMediaPreview({
               type="button"
               onClick={() => void togglePlayback()}
               aria-label="Play video"
-              className="absolute inset-0 flex items-center justify-center"
+              className="absolute cursor-pointer inset-0 flex items-center justify-center"
             >
               <span className="flex size-14 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm transition hover:bg-black/65">
                 <Play size={28} fill="currentColor" />
@@ -236,9 +309,9 @@ export default function MessageMediaPreview({
               type="button"
               onClick={() => void togglePlayback()}
               aria-label="Pause video"
-              className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100"
+              className="absolute inset-0 flex cursor-pointer items-center justify-center opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100"
             >
-              <span className="flex size-14 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm">
+              <span className="flex size-14 items-center  justify-center rounded-full bg-black/50 text-white backdrop-blur-sm">
                 <Pause size={28} fill="currentColor" />
               </span>
             </button>
@@ -265,18 +338,28 @@ export default function MessageMediaPreview({
                 type="button"
                 onClick={() => setIsVideoViewerOpen(false)}
                 aria-label="Close video viewer"
-                className="absolute -top-10 right-0 z-10 flex size-8 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+                className="absolute -top-10 cursor-pointer right-0 z-10 flex size-8 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
               >
                 <span aria-hidden="true">×</span>
               </button>
 
               <video
-                key={`viewer-${url}`}
-                src={url}
+                ref={setViewerMediaRef}
+                key={`viewer-${mediaSourceUrl!}`}
+                src={mediaSourceUrl!}
                 controls
                 autoPlay
                 playsInline
                 preload="metadata"
+                onPlay={(event) =>
+                  claimMediaPlayback(viewerPlayerId, event.currentTarget)
+                }
+                onPause={(event) =>
+                  releaseMediaPlayback(viewerPlayerId, event.currentTarget)
+                }
+                onEnded={(event) =>
+                  releaseMediaPlayback(viewerPlayerId, event.currentTarget)
+                }
                 className="max-h-[85vh] w-full bg-black object-contain"
               />
             </div>
@@ -301,11 +384,9 @@ export default function MessageMediaPreview({
       `}
     >
       <audio
-        ref={(node) => {
-          mediaRef.current = node;
-        }}
-        key={url}
-        src={url}
+        ref={setMediaRef}
+        key={mediaSourceUrl}
+        src={mediaSourceUrl}
         preload="metadata"
         onError={() => void handleMediaError()}
         onLoadedMetadata={(event) => {
@@ -315,9 +396,18 @@ export default function MessageMediaPreview({
         onTimeUpdate={(event) =>
           setCurrentTime(event.currentTarget.currentTime)
         }
-        onPlay={() => setIsPlaying(true)}
-        onPause={() => setIsPlaying(false)}
-        onEnded={() => setIsPlaying(false)}
+        onPlay={(event) => {
+          claimMediaPlayback(playerId, event.currentTarget);
+          setIsPlaying(true);
+        }}
+        onPause={(event) => {
+          releaseMediaPlayback(playerId, event.currentTarget);
+          setIsPlaying(false);
+        }}
+        onEnded={(event) => {
+          releaseMediaPlayback(playerId, event.currentTarget);
+          setIsPlaying(false);
+        }}
         className="hidden"
       />
 
@@ -325,10 +415,11 @@ export default function MessageMediaPreview({
       <button
         type="button"
         onClick={() => void togglePlayback()}
+        disabled={!audioIsDownloaded}
         aria-label={isPlaying ? "Pause audio" : "Play audio"}
         className={`
           flex size-9 cursor-pointer shrink-0 items-center justify-center rounded-full
-          transition-opacity hover:opacity-90
+          transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50
           ${isMine ? "bg-white text-chart-4" : "bg-white text-chart-4"}
         `}
       >
@@ -371,6 +462,7 @@ export default function MessageMediaPreview({
           {/* Invisible range for seeking */}
           <input
             type="range"
+            disabled={!audioIsDownloaded}
             min={0}
             max={duration || 0}
             step={0.1}
@@ -383,7 +475,7 @@ export default function MessageMediaPreview({
               setCurrentTime(value);
             }}
             aria-label="Seek audio"
-            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
           />
         </div>
         <span
@@ -393,17 +485,37 @@ export default function MessageMediaPreview({
         </span>
       </div>
 
-      {/* Time + download (only on received) */}
+      {/* Download (only for received audio that is not cached yet) */}
       <div className="flex shrink-0 items-center gap-1.5">
-        {!isMine && (
+        {!isMine && audioDownloadState.status !== "downloaded" && (
           <button
             type="button"
+            disabled={audioDownloadState.status === "downloading"}
             onClick={handleDownload}
-            aria-label="Download audio"
-            className="flex size-7 items-center cursor-pointer justify-center rounded-full text-chart-4 transition hover:bg-black/5"
+            aria-label={audioDownloadState.status === "failed" ? "Retry audio download" : "Download audio"}
+            title={audioDownloadState.error || undefined}
+            className="flex size-7 cursor-pointer items-center justify-center rounded-full text-chart-4 transition hover:bg-black/5 disabled:cursor-wait disabled:opacity-60"
           >
-            <Download size={18} />
+            {audioDownloadState.status === "downloading" ? (
+              <Loader2 size={17} className="animate-spin" />
+            ) : audioDownloadState.status === "failed" ? (
+              <CircleAlert size={18} />
+            ) : (
+              <Download size={18} />
+            )}
           </button>
+        )}
+        {!isMine && audioDownloadState.status === "downloading" && (
+          <span className="min-w-8 text-[10px] font-medium tabular-nums">
+            {audioDownloadState.total
+              ? `${Math.min(100, Math.round((audioDownloadState.loaded / audioDownloadState.total) * 100))}%`
+              : "…"}
+          </span>
+        )}
+        {!isMine && audioDownloadState.status === "failed" && (
+          <span role="alert" className="sr-only">
+            {audioDownloadState.error || "Download failed. Retry audio download."}
+          </span>
         )}
       </div>
 

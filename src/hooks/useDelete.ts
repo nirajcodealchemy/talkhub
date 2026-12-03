@@ -55,6 +55,7 @@ export function useDeleteMessage() {
           .from("messages")
           .update({
             is_deleted_for_everyone: true,
+            media_group_deleted: Boolean(mediaGroupId),
             deleted_at: new Date().toISOString(),
           })
           .eq("conversation_id", conversationId)
@@ -111,12 +112,13 @@ export function useDeleteMessage() {
       return {
         messageId,
         messageIds: targetMessageIds,
+        mediaGroupId,
         conversationId,
         deleteForEveryone,
       };
     },
 
-    onSuccess: ({ messageIds, conversationId, deleteForEveryone }) => {
+    onSuccess: ({ messageIds, mediaGroupId, conversationId, deleteForEveryone }) => {
       const queryKey = ["messages", conversationId];
       const deletedIds = new Set(messageIds);
 
@@ -134,6 +136,7 @@ export function useDeleteMessage() {
                 ? {
                     ...message,
                     is_deleted_for_everyone: true,
+                    media_group_deleted: Boolean(mediaGroupId),
                   }
                 : {
                     ...message,

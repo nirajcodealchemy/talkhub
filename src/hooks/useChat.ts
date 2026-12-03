@@ -2,6 +2,7 @@
 
 import { createClient } from "@/src/lib";
 import { ChatMessage, ChatUser } from "../types";
+import { Upload } from "tus-js-client";
 import {
   useQuery,
   useMutation,
@@ -462,11 +463,13 @@ export function useSendAttachment() {
       file,
       caption = "",
       replyToId = null,
+      onProgress,
     }: {
       conversationId: string;
       file: File;
       caption?: string;
       replyToId?: string | null;
+      onProgress?: (uploadedBytes: number, totalBytes: number) => void;
     }) => {
       const {
         data: { user },
@@ -486,21 +489,47 @@ export function useSendAttachment() {
 
       const filePath = `${conversationId}/${user.id}/${randomId}-${safeFileName}`;
 
-      const { error: uploadError } = await supabase.storage
-        .from("chat-attachments")
-        .upload(filePath, file, {
-          cacheControl: "3600",
-          upsert: false,
-          contentType: file.type || "application/octet-stream",
-        });
-
-      if (uploadError) throw uploadError;
-
       const isImage = file.type.startsWith("image/");
       const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
       const isVideo = file.type.startsWith("video/") || ["mp4", "m4v", "mov", "webm", "ogv"].includes(extension);
       const isAudio = file.type.startsWith("audio/") || ["mp3", "m4a", "aac", "wav", "ogg", "oga", "flac"].includes(extension);
       const messageType = isImage ? "image" : isVideo ? "video" : isAudio ? "audio" : "file";
+
+      if (isVideo || isAudio) {
+        const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+        if (sessionError || !session) throw sessionError ?? new Error("Your session has expired. Please sign in again.");
+
+        const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+        if (!supabaseUrl) throw new Error("Supabase is not configured.");
+
+        await new Promise<void>((resolve, reject) => {
+          const upload = new Upload(file, {
+            endpoint: `${supabaseUrl}/storage/v1/upload/resumable`,
+            headers: { authorization: `Bearer ${session.access_token}`, apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "" },
+            metadata: {
+              bucketName: "chat-attachments",
+              objectName: filePath,
+              contentType: file.type || "application/octet-stream",
+              cacheControl: "3600",
+            },
+            chunkSize: 6 * 1024 * 1024,
+            retryDelays: [0, 1000, 3000, 5000],
+            onProgress: (uploadedBytes, totalBytes) => onProgress?.(uploadedBytes, totalBytes),
+            onError: reject,
+            onSuccess: () => resolve(),
+          });
+          upload.start();
+        });
+      } else {
+        const { error: uploadError } = await supabase.storage
+          .from("chat-attachments")
+          .upload(filePath, file, {
+            cacheControl: "3600",
+            upsert: false,
+            contentType: file.type || "application/octet-stream",
+          });
+        if (uploadError) throw uploadError;
+      }
 
       const { data, error: insertError } = await supabase
         .from("messages")
@@ -543,23 +572,37 @@ function generateGroupId(): string {
   return crypto.randomUUID();
 }
 
-export function useSendImageGroup() {
+type GroupMediaType = "image" | "video" | "mixed";
+
+function inferGroupedMediaType(file: File): "image" | "video" {
+  const mimeType = file.type.toLowerCase();
+  if (mimeType.startsWith("image/")) return "image";
+  if (mimeType.startsWith("video/")) return "video";
+  const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+  if (["mp4", "m4v", "mov", "webm", "ogv"].includes(extension)) return "video";
+  if (["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif"].includes(extension)) return "image";
+  throw new Error(`Unsupported media type for ${file.name}.`);
+}
+
+export function useSendImageGroup(mediaType: GroupMediaType = "image") {
   const supabase = createClient();
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationKey: ["sendImageGroup"],
+    mutationKey: ["sendMediaGroup", mediaType],
 
     mutationFn: async ({
       conversationId,
       files,
       caption = "",
       replyToId = null,
+      onProgress,
     }: {
       conversationId: string;
       files: File[];
       caption?: string;
       replyToId?: string | null;
+      onProgress?: (uploadedBytes: number, totalBytes: number) => void;
     }) => {
       const {
         data: { user },
@@ -567,20 +610,39 @@ export function useSendImageGroup() {
       } = await supabase.auth.getUser();
 
       if (authError || !user) {
-        throw new Error("You must be logged in to send images.");
+        throw new Error(`You must be logged in to send ${mediaType === "image" ? "images" : "media"}.`);
       }
 
       if (files.length === 0) {
-        throw new Error("Select at least one image.");
+        throw new Error(`Select at least one ${mediaType === "image" ? "image" : "media file"}.`);
       }
 
       const mediaGroupId = generateGroupId();
 
       const uploadedPaths: string[] = [];
+      const fileProgress = files.map(() => 0);
+      const totalSize = mediaType === "mixed"
+        ? files.reduce(
+            (total, file) => total + (inferGroupedMediaType(file) === "video" ? file.size : 0),
+            0,
+          )
+        : files.reduce((total, file) => total + file.size, 0);
+
+      const hasVideoUploads = mediaType === "video" ||
+        (mediaType === "mixed" && files.some((file) => inferGroupedMediaType(file) === "video"));
+      const { data: { session }, error: sessionError } = hasVideoUploads
+        ? await supabase.auth.getSession()
+        : { data: { session: null }, error: null };
+      if (hasVideoUploads && (sessionError || !session)) {
+        throw sessionError ?? new Error("Your session has expired. Please sign in again.");
+      }
 
       try {
-        const rows = await Promise.all(
+        const uploadResults = await Promise.allSettled(
           files.map(async (file, index) => {
+            const fileMediaType = mediaType === "mixed"
+              ? inferGroupedMediaType(file)
+              : mediaType;
             const safeFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
 
             const randomId = Array.from(
@@ -590,15 +652,40 @@ export function useSendImageGroup() {
 
             const filePath = `${conversationId}/${user.id}/${randomId}-${safeFileName}`;
 
-            const { error: uploadError } = await supabase.storage
-              .from("chat-attachments")
-              .upload(filePath, file, {
-                cacheControl: "3600",
-                upsert: false,
-                contentType: file.type || "application/octet-stream",
+            if (fileMediaType === "video") {
+              const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+              if (!supabaseUrl || !session) throw new Error("Supabase is not configured.");
+              await new Promise<void>((resolve, reject) => {
+                const upload = new Upload(file, {
+                  endpoint: `${supabaseUrl}/storage/v1/upload/resumable`,
+                  headers: { authorization: `Bearer ${session.access_token}`, apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "" },
+                  metadata: {
+                    bucketName: "chat-attachments",
+                    objectName: filePath,
+                    contentType: file.type || "application/octet-stream",
+                    cacheControl: "3600",
+                  },
+                  chunkSize: 6 * 1024 * 1024,
+                  retryDelays: [0, 1000, 3000, 5000],
+                  onProgress: (uploadedBytes) => {
+                    fileProgress[index] = uploadedBytes;
+                    onProgress?.(fileProgress.reduce((sum, value) => sum + value, 0), totalSize);
+                  },
+                  onError: reject,
+                  onSuccess: () => resolve(),
+                });
+                upload.start();
               });
-
-            if (uploadError) throw uploadError;
+            } else {
+              const { error: uploadError } = await supabase.storage
+                .from("chat-attachments")
+                .upload(filePath, file, {
+                  cacheControl: "3600",
+                  upsert: false,
+                  contentType: file.type || "application/octet-stream",
+                });
+              if (uploadError) throw uploadError;
+            }
 
             uploadedPaths.push(filePath);
 
@@ -606,15 +693,24 @@ export function useSendImageGroup() {
               conversation_id: conversationId,
               sender_id: user.id,
               content: index === 0 ? caption.trim() : "",
-              message_type: "image",
+              message_type: fileMediaType,
               reply_to_id: index === 0 ? replyToId : null,
               attachment_path: filePath,
               attachment_name: file.name,
               attachment_type: file.type,
               attachment_size: file.size,
               media_group_id: mediaGroupId,
+              media_group_order: index,
             };
           }),
+        );
+
+        const failedUpload = uploadResults.find(
+          (result): result is PromiseRejectedResult => result.status === "rejected",
+        );
+        if (failedUpload) throw failedUpload.reason;
+        const rows = uploadResults.flatMap((result) =>
+          result.status === "fulfilled" ? [result.value] : [],
         );
 
         const { data, error } = await supabase
@@ -938,7 +1034,7 @@ export function useForwardMessage() {
       originalMessages?: ChatMessage[];
     }) => {
       const uniqueConversationIds = [...new Set(targetConversationIds)];
-      const forwardedMessages = [
+      let forwardedMessages = [
         ...new Map(
           (originalMessages?.length ? originalMessages : [originalMessage]).map(
             (message) => [message.id, message],
@@ -948,13 +1044,6 @@ export function useForwardMessage() {
       if (uniqueConversationIds.length === 0) {
         throw new Error("Select at least one conversation to forward to.");
       }
-      if (
-        forwardedMessages.length > 1 &&
-        !forwardedMessages.every((message) => message.message_type === "image")
-      ) {
-        throw new Error("Only image messages can be forwarded as a group.");
-      }
-
       const {
         data: { user },
         error: authError,
@@ -964,15 +1053,51 @@ export function useForwardMessage() {
         throw new Error("You must be logged in to forward messages.");
       }
 
-      const isImageGroup = forwardedMessages.length > 1;
+      if (originalMessage.media_group_id && forwardedMessages.length < 2) {
+        const { data: groupRows, error: groupError } = await supabase
+          .from("messages")
+          .select("*")
+          .eq("conversation_id", originalMessage.conversation_id)
+          .eq("media_group_id", originalMessage.media_group_id)
+          .order("media_group_order", { ascending: true, nullsFirst: false })
+          .order("created_at", { ascending: true });
+
+        if (groupError) throw groupError;
+        if (groupRows?.length) forwardedMessages = groupRows as ChatMessage[];
+      }
+
+      forwardedMessages.sort(
+        (first, second) =>
+          (first.media_group_order ?? Number.MAX_SAFE_INTEGER) -
+            (second.media_group_order ?? Number.MAX_SAFE_INTEGER) ||
+          new Date(first.created_at).getTime() -
+            new Date(second.created_at).getTime(),
+      );
+
+      const isForwardableMedia = (message: ChatMessage) => {
+        const mimeType = message.attachment_type?.split(";")[0]?.toLowerCase();
+        return (
+          message.message_type === "image" ||
+          message.message_type === "video" ||
+          mimeType?.startsWith("image/") === true ||
+          mimeType?.startsWith("video/") === true
+        );
+      };
+      const isMediaGroup =
+        forwardedMessages.length > 1 &&
+        forwardedMessages.every(isForwardableMedia);
+      if (forwardedMessages.length > 1 && !isMediaGroup) {
+        throw new Error("Only image and video groups can be forwarded together.");
+      }
+
       const copiedPaths: string[] = [];
 
       try {
         const targetRowsResults = await Promise.allSettled(
           uniqueConversationIds.map(async (targetConversationId) => {
-            const mediaGroupId = isImageGroup ? crypto.randomUUID() : null;
+            const mediaGroupId = isMediaGroup ? crypto.randomUUID() : null;
             const imageRows = await Promise.allSettled(
-              forwardedMessages.map(async (message) => {
+              forwardedMessages.map(async (message, index) => {
                 let attachmentPath = message.attachment_path;
 
                 if (attachmentPath) {
@@ -1005,7 +1130,12 @@ export function useForwardMessage() {
                   attachment_name: message.attachment_name,
                   attachment_type: message.attachment_type,
                   attachment_size: message.attachment_size,
-                  ...(isImageGroup ? { media_group_id: mediaGroupId } : {}),
+                  ...(isMediaGroup
+                    ? {
+                        media_group_id: mediaGroupId,
+                        media_group_order: index,
+                      }
+                    : {}),
                 };
               }),
             );

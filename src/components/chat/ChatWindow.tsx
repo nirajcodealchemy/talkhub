@@ -23,6 +23,9 @@ export default function ChatWindow({
   conversation,
   onAttachment,
   onAttachments,
+  onVideoAttachments,
+  onMixedMediaAttachments,
+  onClearComposerReady,
   currentUserId,
   isLoadingOlder,
   hasMoreMessages,
@@ -389,6 +392,9 @@ export default function ChatWindow({
           onStopTyping={stopTyping}
           onAttachment={onAttachment}
           onAttachments={onAttachments}
+          onVideoAttachments={onVideoAttachments}
+          onMixedMediaAttachments={onMixedMediaAttachments}
+          onClearComposerReady={onClearComposerReady}
           editingMessage={editingMessage}
           onCancelEdit={handleCancelEdit}
           onEditSubmit={handleEditSubmit}

@@ -5,18 +5,30 @@ import JSZip from "jszip";
 import { useTranslations } from "next-intl";
 import { formatFileSize } from "@/src/utils";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Download, Trash2, X } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Loader2,
+  Trash2,
+  X,
+} from "lucide-react";
 import type { ChatMessage, MessageImageGalleryProps } from "@/src/types";
 import {
-  downloadAttachment,
   downloadBlob,
   fetchAttachmentBlob,
   refreshAttachmentUrl,
   requestSaveFileHandle,
   saveBlobAs,
 } from "./attachmentDownload";
+import {
+  downloadMediaForViewing,
+  getAttachmentMediaKey,
+  getMediaDownloadState,
+  hydrateDownloadedMedia,
+  useAttachmentMediaStates,
+} from "./mediaDownload";
 
-const STORAGE_KEY = "talkhub_downloaded_images";
 const IMAGE_TYPE_EXTENSIONS: Record<string, string> = {
   "image/jpeg": ".jpg",
   "image/jpg": ".jpg",
@@ -28,6 +40,17 @@ const IMAGE_TYPE_EXTENSIONS: Record<string, string> = {
   "image/avif": ".avif",
 };
 
+function isImageAttachment(message: ChatMessage) {
+  return (
+    message.message_type === "image" ||
+    message.attachment_type
+      ?.split(";")[0]
+      ?.trim()
+      .toLowerCase()
+      .startsWith("image/") === true
+  );
+}
+
 function getUniqueArchiveFilename(
   image: ChatMessage,
   index: number,
@@ -35,7 +58,8 @@ function getUniqueArchiveFilename(
 ) {
   const mimeType = image.attachment_type?.split(";")[0]?.toLowerCase();
   const pathExtension = image.attachment_path?.match(/\.[^./]+$/)?.[0] ?? "";
-  const fallbackExtension = IMAGE_TYPE_EXTENSIONS[mimeType ?? ""] ?? pathExtension;
+  const fallbackExtension =
+    IMAGE_TYPE_EXTENSIONS[mimeType ?? ""] ?? pathExtension;
   const originalName = image.attachment_name?.trim();
   const filename = (
     originalName || `image-${index + 1}${fallbackExtension}`
@@ -65,23 +89,23 @@ export default function MessageImageGallery({
   const t = useTranslations("screen.chat.MessageItem");
   const t2 = useTranslations("screen.chat.messageImageGallery");
 
-  const [downloadedImageIds, setDownloadedImageIds] = useState<Set<string>>(
-    new Set(),
-  );
   const [activeImageIndex, setActiveImageIndex] = useState<number | null>(null);
   const [isDownloadingAll, setIsDownloadingAll] = useState(false);
   const [downloadAllError, setDownloadAllError] = useState("");
-  const [refreshedUrls, setRefreshedUrls] = useState<Record<string, string>>({});
+  const [refreshedUrls, setRefreshedUrls] = useState<Record<string, string>>(
+    {},
+  );
   const refreshAttempts = useRef(new Set<string>());
 
   const images = useMemo(
     () =>
-      message.message_type === "image" &&
-      groupMessages &&
-      groupMessages.length > 1
+      isImageAttachment(message) && groupMessages && groupMessages.length > 1
         ? groupMessages
         : [message],
     [message, groupMessages],
+  );
+  const mediaStates = useAttachmentMediaStates(
+    images.map(getAttachmentMediaKey),
   );
 
   const isImageGroup = images.length > 1;
@@ -94,8 +118,11 @@ export default function MessageImageGallery({
       : Math.min(activeImageIndex, images.length - 1);
 
   const getImageUrl = useCallback(
-    (image: ChatMessage) => refreshedUrls[image.id] || image.attachment_url,
-    [refreshedUrls],
+    (image: ChatMessage) =>
+      getMediaDownloadState(getAttachmentMediaKey(image)).localUrl ||
+      refreshedUrls[image.id] ||
+      image.attachment_url,
+    [refreshedUrls, mediaStates],
   );
 
   const refreshImageUrl = useCallback(async (image: ChatMessage) => {
@@ -111,6 +138,12 @@ export default function MessageImageGallery({
   }, []);
 
   useEffect(() => {
+    images.forEach((image) =>
+      hydrateDownloadedMedia(getAttachmentMediaKey(image)),
+    );
+  }, [images]);
+
+  useEffect(() => {
     images.forEach((image) => {
       if (!getImageUrl(image) && image.attachment_path) {
         void refreshImageUrl(image);
@@ -123,74 +156,21 @@ export default function MessageImageGallery({
     [images],
   );
 
-  useEffect(() => {
-    try {
-      const savedIds = localStorage.getItem(STORAGE_KEY);
-      if (savedIds) {
-        const parsedIds: unknown = JSON.parse(savedIds);
-        if (Array.isArray(parsedIds)) {
-          // eslint-disable-next-line react-hooks/set-state-in-effect
-          setDownloadedImageIds(
-            new Set(
-              parsedIds.filter((id): id is string => typeof id === "string"),
-            ),
-          );
-        }
-      }
-    } catch (error) {
-      console.error("Failed to restore downloaded images:", error);
-    }
-  }, []);
-
-  const handleDownload = useCallback(async (
-    imageUrl: string,
-    fileName?: string | null,
-    imageId?: string,
-  ) => {
-    if (!imageId) {
-      console.error("Image ID is missing.");
-      return;
-    }
-
-    try {
-      const selectedImage = images.find((image) => image.id === imageId);
-      let url = (selectedImage && getImageUrl(selectedImage)) || imageUrl;
+  const handleDownload = useCallback(
+    async (image: ChatMessage) => {
       try {
-        await downloadAttachment(url, fileName?.trim() || "image");
+        await downloadMediaForViewing(
+          getAttachmentMediaKey(image),
+          getImageUrl(image) || null,
+          image.attachment_name?.trim() || "image",
+          image.attachment_size ?? 0,
+        );
       } catch (error) {
-        if (!selectedImage?.attachment_path) throw error;
-        url = await refreshAttachmentUrl(selectedImage.attachment_path);
-        setRefreshedUrls((current) => ({
-          ...current,
-          [selectedImage.id]: url,
-        }));
-        await downloadAttachment(url, fileName?.trim() || "image");
+        console.error("Image download failed:", error);
       }
-
-      const savedIds = localStorage.getItem(STORAGE_KEY);
-      const previousIds: string[] = savedIds ? JSON.parse(savedIds) : [];
-
-      const updatedIds = new Set<string>([
-        ...previousIds,
-        ...downloadedImageIds,
-        imageId,
-      ]);
-
-      localStorage.setItem(STORAGE_KEY, JSON.stringify([...updatedIds]));
-      setDownloadedImageIds(updatedIds);
-    } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") {
-        return;
-      }
-
-      console.error("Image download failed:", error);
-      window.alert(
-        error instanceof Error
-          ? error.message
-          : "Unable to save image. Please try again.",
-      );
-    }
-  }, [downloadedImageIds, getImageUrl, images]);
+    },
+    [getImageUrl],
+  );
 
   const createImageArchive = useCallback(async () => {
     const uniqueImages = [
@@ -248,31 +228,13 @@ export default function MessageImageGallery({
     try {
       const archive = await createImageArchive();
       downloadBlob(archive.blob, archive.filename);
-
-      const updatedIds = new Set([
-        ...downloadedImageIds,
-        ...archive.images.map((image) => image.id),
-      ]);
-      setDownloadedImageIds(updatedIds);
-
-      try {
-        const savedIds = localStorage.getItem(STORAGE_KEY);
-        const parsedIds: unknown = savedIds ? JSON.parse(savedIds) : [];
-        const previousIds = Array.isArray(parsedIds)
-          ? parsedIds.filter((id): id is string => typeof id === "string")
-          : [];
-        const persistedIds = new Set([...previousIds, ...updatedIds]);
-        localStorage.setItem(STORAGE_KEY, JSON.stringify([...persistedIds]));
-      } catch (error) {
-        console.error("Downloaded image state could not be saved:", error);
-      }
     } catch (error) {
       console.error("Image ZIP download failed:", error);
       setDownloadAllError(t2("downloadAllError"));
     } finally {
       setIsDownloadingAll(false);
     }
-  }, [createImageArchive, downloadedImageIds, isDownloadingAll, t2]);
+  }, [createImageArchive, isDownloadingAll, t2]);
 
   const handleDownloadAllAs = useCallback(async () => {
     if (isDownloadingAll) return;
@@ -294,7 +256,12 @@ export default function MessageImageGallery({
     } finally {
       setIsDownloadingAll(false);
     }
-  }, [createImageArchive, isDownloadingAll, message.id, message.media_group_id]);
+  }, [
+    createImageArchive,
+    isDownloadingAll,
+    message.id,
+    message.media_group_id,
+  ]);
 
   useEffect(() => {
     onDownloadAllReady?.(handleDownloadAll, handleDownloadAllAs);
@@ -340,47 +307,66 @@ export default function MessageImageGallery({
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [activeImageIndex, moveGallery]);
 
-  if (message.message_type !== "image") return null;
+  if (!isImageAttachment(message)) return null;
 
-  if (
-    !isImageGroup &&
-    !message.attachment_url &&
-    !message.attachment_path
-  ) {
+  if (!isImageGroup && !message.attachment_url && !message.attachment_path) {
     return null;
   }
 
   const renderDownloadButton = (image: ChatMessage, compact = false) => {
     const url = getImageUrl(image);
-    if (isMine || downloadedImageIds.has(image.id) || !url) {
+    const state = getMediaDownloadState(getAttachmentMediaKey(image));
+    if (isMine || state.status === "downloaded" || !url) {
       return null;
     }
+
+    const percent = state.total
+      ? Math.min(100, Math.round((state.loaded / state.total) * 100))
+      : 0;
 
     return (
       <button
         type="button"
         onClick={(event) => {
           event.stopPropagation();
-          void handleDownload(
-            url,
-            image.attachment_name,
-            image.id,
-          );
+          void handleDownload(image);
         }}
         aria-label={t2("downloadImage")}
         title={t2("downloadImage")}
-        className={`absolute left-1/2 top-1/2 z-30 flex -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full bg-black/35 text-white shadow-lg backdrop-blur-sm transition hover:bg-black/50 ${
+        className={`absolute left-1/2 top-1/2 z-30 flex -translate-x-1/2 -translate-y-1/2 cursor-pointer flex-col items-center gap-1 whitespace-nowrap rounded-full bg-black/55 text-white shadow-lg backdrop-blur-sm transition hover:bg-black/70 ${
           compact ? "px-3 py-2" : "px-4 py-2.5"
         }`}
       >
+        {state.status === "downloading" ? (
+          <Loader2 className="animate-spin" size={compact ? 17 : 19} />
+        ) : (
+          <span className="flex items-center gap-1"></span>
+        )}
         <span
-          className={
-            compact ? "text-xs font-semibold" : "text-sm font-semibold"
-          }
+          className={` flex gap-1.5
+            ${compact ? "text-xs font-semibold" : "text-sm font-semibold"}
+          `}
         >
-          {formatFileSize(image.attachment_size) || t("image")}
+          <Download size={compact ? 15 : 17} />
+          {state.status === "downloading"
+            ? `${percent}%`
+            : state.status === "failed"
+              ? "Retry download"
+              : `${formatFileSize(image.attachment_size) || t("image")}`}
         </span>
-        <Download size={compact ? 17 : 19} />
+        {state.status === "downloading" && (
+          <span className="h-1 w-20 overflow-hidden rounded bg-white/30">
+            <span
+              className="block h-full bg-white"
+              style={{ width: `${percent}%` }}
+            />
+          </span>
+        )}
+        {state.status === "failed" && (
+          <span role="alert" className="max-w-40 whitespace-normal text-[10px]">
+            {state.error || "Download failed"}
+          </span>
+        )}
       </button>
     );
   };
@@ -419,7 +405,7 @@ export default function MessageImageGallery({
                   onClick={() => {
                     setActiveImageIndex(index);
                   }}
-                  className={`group/image relative min-h-0 min-w-0 cursor-zoom-in overflow-hidden bg-background ${
+                  className={`group/image relative min-h-0 min-w-0 cursor-pointer overflow-hidden bg-background ${
                     isThreeImageLayout && index === 0 ? "row-span-2" : ""
                   }`}
                 >
@@ -431,7 +417,9 @@ export default function MessageImageGallery({
                         alt={image.attachment_name || t("sharedAttachment")}
                         loading="lazy"
                         className={`h-full w-full object-cover transition-all duration-300 ${
-                          !isMine && !downloadedImageIds.has(image.id)
+                          !isMine &&
+                          getMediaDownloadState(getAttachmentMediaKey(image))
+                            .status !== "downloaded"
                             ? "scale-105 blur-md"
                             : ""
                         }`}
@@ -484,25 +472,34 @@ export default function MessageImageGallery({
         <>
           <div
             className={`relative mb-2 overflow-hidden rounded-xl bg-background ${
-              isMine || downloadedImageIds.has(message.id)
+              isMine ||
+              getMediaDownloadState(getAttachmentMediaKey(message)).status ===
+                "downloaded"
                 ? "cursor-zoom-in"
                 : "cursor-not-allowed"
             }`}
             onClick={() => {
-              if (isMine || downloadedImageIds.has(message.id)) {
+              if (
+                isMine ||
+                getMediaDownloadState(getAttachmentMediaKey(message)).status ===
+                  "downloaded"
+              ) {
                 setActiveImageIndex(0);
               }
             }}
           >
             <Image
               src={getImageUrl(message)!}
+              unoptimized
               onError={() => void refreshImageUrl(message)}
               alt={message.attachment_name || t("sharedAttachment")}
               loading="lazy"
               height={320}
               width={320}
               className={`max-h-80 w-full rounded-lg object-contain transition-all duration-300 ${
-                !isMine && !downloadedImageIds.has(message.id)
+                !isMine &&
+                getMediaDownloadState(getAttachmentMediaKey(message)).status !==
+                  "downloaded"
                   ? "scale-105 blur-md"
                   : ""
               }`}
@@ -555,26 +552,40 @@ export default function MessageImageGallery({
               {images[currentViewerImageIndex] &&
                 getImageUrl(images[currentViewerImageIndex]) &&
                 !isMine &&
-                !downloadedImageIds.has(images[currentViewerImageIndex].id) && (
+                getMediaDownloadState(
+                  getAttachmentMediaKey(images[currentViewerImageIndex]),
+                ).status !== "downloaded" && (
                   <button
                     type="button"
                     onClick={() => {
-                      const selectedImage = images[currentViewerImageIndex];
-                      const selectedImageUrl = selectedImage
-                        ? getImageUrl(selectedImage)
-                        : null;
-                      if (selectedImageUrl && selectedImage) {
-                        void handleDownload(
-                          selectedImageUrl,
-                          selectedImage.attachment_name,
-                          selectedImage.id,
-                        );
-                      }
+                      void handleDownload(images[currentViewerImageIndex]);
                     }}
+                    title={
+                      getMediaDownloadState(
+                        getAttachmentMediaKey(images[currentViewerImageIndex]),
+                      ).error || undefined
+                    }
                     className="flex h-10 cursor-pointer items-center gap-2 rounded-full bg-white/15 px-4 text-sm font-medium transition hover:bg-white/25"
                     aria-label={t2("downloadCurrentImage")}
                   >
-                    <Download size={18} />
+                    {getMediaDownloadState(
+                      getAttachmentMediaKey(images[currentViewerImageIndex]),
+                    ).status === "downloading" ? (
+                      <Loader2 size={18} className="animate-spin" />
+                    ) : (
+                      <span className="flex items-center gap-1">
+                        <Download size={17} />
+                      </span>
+                    )}
+                    {(() => {
+                      const state = getMediaDownloadState(
+                        getAttachmentMediaKey(images[currentViewerImageIndex]),
+                      );
+                      if (state.status === "downloading")
+                        return `${state.total ? Math.min(100, Math.round((state.loaded / state.total) * 100)) : 0}%`;
+                      if (state.status === "failed") return "Retry download";
+                      return "Download";
+                    })()}
                   </button>
                 )}
 
@@ -615,7 +626,10 @@ export default function MessageImageGallery({
                   `Image ${currentViewerImageIndex + 1}`
                 }
                 className={`max-h-full max-w-full select-none object-contain transition-all duration-300 ${
-                  !isMine && !downloadedImageIds.has(images[currentViewerImageIndex].id)
+                  !isMine &&
+                  getMediaDownloadState(
+                    getAttachmentMediaKey(images[currentViewerImageIndex]),
+                  ).status !== "downloaded"
                     ? "scale-105 blur-md"
                     : ""
                 }`}
@@ -647,7 +661,7 @@ export default function MessageImageGallery({
                     aria-current={currentViewerImageIndex === index}
                     onClick={() => setActiveImageIndex(index)}
                     aria-label={t2("showImageN", { current: index + 1 })}
-                    className={`h-12 w-12 shrink-0 overflow-hidden rounded-md border-2 transition sm:h-14 sm:w-14 ${
+                    className={`relative h-12 w-12 shrink-0 overflow-hidden rounded-md border-2 transition sm:h-14 sm:w-14 ${
                       currentViewerImageIndex === index
                         ? "border-white opacity-100"
                         : "border-transparent opacity-55 hover:opacity-100"
@@ -656,12 +670,15 @@ export default function MessageImageGallery({
                     {getImageUrl(image) && (
                       <Image
                         src={getImageUrl(image)!}
+                        unoptimized
                         onError={() => void refreshImageUrl(image)}
                         alt=""
                         width={48}
                         height={48}
                         className={`h-full w-full object-cover transition-all duration-300 ${
-                          !isMine && !downloadedImageIds.has(image.id)
+                          !isMine &&
+                          getMediaDownloadState(getAttachmentMediaKey(image))
+                            .status !== "downloaded"
                             ? "scale-105 blur-md"
                             : ""
                         }`}

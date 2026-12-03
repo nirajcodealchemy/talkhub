@@ -32,6 +32,8 @@ export type ChatMessage = {
   sticker_url?: string | null;
   attachment_url?: string | null;
   media_group_id?: string | null;
+  media_group_order?: number | null;
+  media_group_deleted?: boolean;
   attachment_path?: string | null;
   attachment_name?: string | null;
   attachment_type?: string | null;
@@ -161,6 +163,18 @@ export type ChatWindowProps = {
     caption?: string,
     replyToId?: string | null,
   ) => void | Promise<void>;
+  onVideoAttachments?: (
+    files: File[],
+    caption?: string,
+    replyToId?: string | null,
+    onProgress?: (uploadedBytes: number, totalBytes: number) => void,
+  ) => void | Promise<void>;
+  onMixedMediaAttachments?: (
+    files: File[],
+    caption?: string,
+    replyToId?: string | null,
+  ) => void | Promise<void>;
+  onClearComposerReady?: (clear: (() => void) | null) => void;
   onSend: (
     message: string,
     replyToId?: string | null,
@@ -219,6 +233,18 @@ export type MessageInputProps = {
     caption?: string,
     replyToId?: string | null,
   ) => void | Promise<void>;
+  onVideoAttachments?: (
+    files: File[],
+    caption?: string,
+    replyToId?: string | null,
+    onProgress?: (uploadedBytes: number, totalBytes: number) => void,
+  ) => void | Promise<void>;
+  onMixedMediaAttachments?: (
+    files: File[],
+    caption?: string,
+    replyToId?: string | null,
+  ) => void | Promise<void>;
+  onClearComposerReady?: (clear: (() => void) | null) => void;
   onSend: (
     content: string,
     replyToId?: string | null,

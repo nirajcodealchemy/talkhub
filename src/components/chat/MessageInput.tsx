@@ -10,6 +10,7 @@ import { FileIcon, MicIcon, PlusIcon, SendIcon } from "../icons";
 import { X, Paperclip, Loader2, ShieldAlert } from "lucide-react";
 import GiphyStickerPicker from "./message-input/GiphyStickerPicker";
 import { MESSAGE_SUGGESTIONS } from "@/src/constant/messageSuggestions";
+import { toast } from "@/src/lib/toast";
 import { AttachmentPreviewList, EmojiPickerPopover } from "./message-input";
 import {
   MAX_FILE_SIZE,
@@ -27,6 +28,9 @@ export default function MessageInput({
   onEditSubmit,
   onStopTyping,
   onAttachments,
+  onVideoAttachments,
+  onMixedMediaAttachments,
+  onClearComposerReady,
   onCancelReply,
   conversationId,
   editingMessage,
@@ -147,6 +151,19 @@ export default function MessageInput({
   useEffect(() => {
     textareaRef.current?.focus();
   }, [conversationId]);
+
+  useEffect(() => {
+    onClearComposerReady?.(() => {
+      setMessage("");
+      setSendError("");
+      setSelectedFiles([]);
+      setSelectedSticker(null);
+      setSelectedStickerType("sticker");
+      onCancelReply?.();
+      if (textareaRef.current) textareaRef.current.style.height = "24px";
+    });
+    return () => onClearComposerReady?.(null);
+  }, [onCancelReply, onClearComposerReady]);
 
   useEffect(() => {
     setSuggestionsDismissed(false);
@@ -285,12 +302,22 @@ export default function MessageInput({
     setSendError("");
 
     try {
-      const imageFiles = selectedFiles.filter((file) =>
-        file.type.startsWith("image/"),
+      const getMediaKind = (file: File): "image" | "video" | null => {
+        if (file.type.startsWith("image/")) return "image";
+        if (file.type.startsWith("video/")) return "video";
+        const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+        if (["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif"].includes(extension)) return "image";
+        if (["mp4", "m4v", "mov", "webm", "ogv"].includes(extension)) return "video";
+        return null;
+      };
+      const imageFiles = selectedFiles.filter((file) => getMediaKind(file) === "image");
+      const videoFiles = selectedFiles.filter((file) => getMediaKind(file) === "video");
+      const otherFiles = selectedFiles.filter((file) =>
+        !imageFiles.includes(file) && !videoFiles.includes(file),
       );
-
-      const otherFiles = selectedFiles.filter(
-        (file) => !file.type.startsWith("image/"),
+      const hasMixedMedia = imageFiles.length > 0 && videoFiles.length > 0;
+      const mixedMediaFiles = selectedFiles.filter((file) =>
+        imageFiles.includes(file) || videoFiles.includes(file),
       );
 
       if (selectedSticker) {
@@ -298,10 +325,18 @@ export default function MessageInput({
         await onSend(value, replyTo?.id, selectedSticker, selectedStickerType);
       } else {
         // Keep existing image and file behavior when no sticker is selected.
-        if (imageFiles.length > 0) {
+        if (hasMixedMedia) {
+          await onMixedMediaAttachments?.(mixedMediaFiles, value, replyTo?.id);
+        } else if (imageFiles.length > 0) {
           await onAttachments?.(imageFiles, value, replyTo?.id);
+        } else if (videoFiles.length > 1) {
+          await onVideoAttachments?.(videoFiles, value, replyTo?.id);
         } else if (value) {
           await onSend(value, replyTo?.id);
+        }
+
+        if (!hasMixedMedia && videoFiles.length === 1) {
+          await onAttachment?.(videoFiles[0], replyTo?.id);
         }
 
         for (const file of otherFiles) {
@@ -603,7 +638,7 @@ export default function MessageInput({
                     const error = validateAttachment(file);
 
                     if (error) {
-                      alert(error);
+                      toast.error(error);
                       e.target.value = "";
                       return;
                     }
