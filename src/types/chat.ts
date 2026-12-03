@@ -258,6 +258,7 @@ export type MessageItemProps = {
   isGroup?: boolean;
   message: ChatMessage;
   currentUserId: string;
+  quickReactions?: string[];
   groupMessages?: ChatMessage[];
   onReply: (message: ChatMessage) => void;
   onForward: (message: ChatMessage, groupMessages?: ChatMessage[]) => void;
@@ -266,6 +267,7 @@ export type MessageItemProps = {
 };
 
 export type MessageListProps = {
+  conversationId: string;
   isGroup?: boolean;
   groupMembers?: GroupMember[];
   currentUserId: string;

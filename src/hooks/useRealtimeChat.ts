@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { ChatConversation, ChatMessage } from "../types";
 import {
   applyMessageReactionChange,
+  buildMessageReactionData,
   type MessageReactionData,
   type MessageReactionRow,
 } from "./useMessageReaction";
@@ -116,6 +117,39 @@ export function useRealtimeMessages(
               ? applyMessageReactionChange(current, reaction, isDelete)
               : current,
           );
+
+          queryClient
+            .getQueriesData<MessageReactionRow[]>({
+              queryKey: ["conversation-message-reactions", conversationId],
+            })
+            .forEach(([batchKey, current]) => {
+              const ids = batchKey[2] as string[] | undefined;
+              if (!current || !ids?.includes(reaction.message_id)) return;
+              const messageRows = current.filter(
+                (row) => row.message_id === reaction.message_id,
+              );
+              const updatedRows = applyMessageReactionChange(
+                buildMessageReactionData(messageRows, currentUserId),
+                reaction,
+                isDelete,
+              ).reactions;
+              queryClient.setQueryData<MessageReactionRow[]>(batchKey, [
+                ...current.filter((row) => row.message_id !== reaction.message_id),
+                ...updatedRows,
+              ]);
+            });
+
+          if (
+            reaction.user_id === currentUserId &&
+            queryClient.isMutating({
+              mutationKey: ["save-message-reaction", currentUserId],
+            }) === 0
+          ) {
+            void queryClient.invalidateQueries({
+              queryKey: ["my-top-reactions", currentUserId],
+              exact: true,
+            });
+          }
         },
       )
       .subscribe((status) => {

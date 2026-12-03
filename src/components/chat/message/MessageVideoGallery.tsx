@@ -83,7 +83,9 @@ export default function MessageVideoGallery({
     {},
   );
   const [sourceUrls, setSourceUrls] = useState<Record<string, string>>({});
-  const [videoAspectRatios, setVideoAspectRatios] = useState<Record<string, number>>({});
+  const [videoAspectRatios, setVideoAspectRatios] = useState<
+    Record<string, number>
+  >({});
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [progress, setProgress] = useState<
     Record<string, { loaded: number; total: number }>
@@ -254,10 +256,15 @@ export default function MessageVideoGallery({
                 event.stopPropagation();
                 void downloadVideo(video);
               }}
-              className="inline-flex items-center gap-2 rounded-full bg-black/55 px-4 py-2.5 text-sm font-semibold shadow-lg backdrop-blur-sm hover:bg-black/70"
+              className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-black/55 px-4 py-2.5 text-sm font-semibold shadow-lg backdrop-blur-sm hover:bg-black/70"
               aria-label="Download video"
             >
-              <Download size={compact ? 16 : 19} /> Download Video
+              <Download size={compact ? 16 : 19} />{" "}
+              {!busy && video.attachment_size && (
+                <span className="text-xs text-white/75">
+                  {formatBytes(video.attachment_size)}
+                </span>
+              )}
             </button>
           ) : null}
           {busy && <span className="text-xs">Downloading {percent}%</span>}
@@ -269,11 +276,11 @@ export default function MessageVideoGallery({
               />
             </div>
           )}
-          {!busy && video.attachment_size && (
+          {/* {!busy && video.attachment_size && (
             <span className="text-xs text-white/75">
               {formatBytes(video.attachment_size)}
             </span>
-          )}
+          )} */}
           {(sharedState.status === "failed" || errors[video.id]) && (
             <span role="alert" className="text-xs text-red-200">
               {sharedState.error || errors[video.id]}{" "}
@@ -311,7 +318,11 @@ export default function MessageVideoGallery({
     }
     return (
       <div
-        style={viewerMode ? undefined : getVideoPreviewStyle(videoAspectRatios[video.id])}
+        style={
+          viewerMode
+            ? undefined
+            : getVideoPreviewStyle(videoAspectRatios[video.id])
+        }
         className={`relative max-w-full overflow-hidden ${viewerMode ? "flex h-full max-h-[80vh] w-[min(88vw,80rem)] items-center justify-center" : "rounded-xl"}`}
         role="group"
       >
@@ -385,7 +396,10 @@ export default function MessageVideoGallery({
                   "downloaded" && (
                   <button
                     type="button"
-                    disabled={getMediaDownloadState(getAttachmentMediaKey(video)).status === "downloading"}
+                    disabled={
+                      getMediaDownloadState(getAttachmentMediaKey(video))
+                        .status === "downloading"
+                    }
                     onClick={(event) => {
                       event.stopPropagation();
                       void downloadVideo(video);
@@ -464,28 +478,40 @@ export default function MessageVideoGallery({
                   <Trash2 size={18} />
                 </button>
               )}
-              {!isMine && getMediaDownloadState(getAttachmentMediaKey(activeVideo)).status !== "downloaded" && (
-                <button
-                  type="button"
-                  disabled={getMediaDownloadState(getAttachmentMediaKey(activeVideo)).status === "downloading"}
-                  onClick={() => void downloadVideo(activeVideo)}
-                  title={getMediaDownloadState(getAttachmentMediaKey(activeVideo)).error || undefined}
-                  aria-label="Download current video"
-                  className="flex h-10 cursor-pointer items-center gap-2 rounded-full bg-white/15 px-4 text-sm font-medium transition hover:bg-white/25 disabled:cursor-wait disabled:opacity-60"
-                >
-                  {getMediaDownloadState(getAttachmentMediaKey(activeVideo)).status === "downloading" ? (
-                    <Loader2 size={18} className="animate-spin" />
-                  ) : (
-                    <Download size={17} />
-                  )}
-                  {(() => {
-                    const state = getMediaDownloadState(getAttachmentMediaKey(activeVideo));
-                    if (state.status === "downloading") return `${state.total ? Math.min(100, Math.round((state.loaded / state.total) * 100)) : 0}%`;
-                    if (state.status === "failed") return "Retry download";
-                    return "Download";
-                  })()}
-                </button>
-              )}
+              {!isMine &&
+                getMediaDownloadState(getAttachmentMediaKey(activeVideo))
+                  .status !== "downloaded" && (
+                  <button
+                    type="button"
+                    disabled={
+                      getMediaDownloadState(getAttachmentMediaKey(activeVideo))
+                        .status === "downloading"
+                    }
+                    onClick={() => void downloadVideo(activeVideo)}
+                    title={
+                      getMediaDownloadState(getAttachmentMediaKey(activeVideo))
+                        .error || undefined
+                    }
+                    aria-label="Download current video"
+                    className="flex h-10 cursor-pointer items-center gap-2 rounded-full bg-white/15 px-4 text-sm font-medium transition hover:bg-white/25 disabled:cursor-wait disabled:opacity-60"
+                  >
+                    {getMediaDownloadState(getAttachmentMediaKey(activeVideo))
+                      .status === "downloading" ? (
+                      <Loader2 size={18} className="animate-spin" />
+                    ) : (
+                      <Download size={17} />
+                    )}
+                    {(() => {
+                      const state = getMediaDownloadState(
+                        getAttachmentMediaKey(activeVideo),
+                      );
+                      if (state.status === "downloading")
+                        return `${state.total ? Math.min(100, Math.round((state.loaded / state.total) * 100)) : 0}%`;
+                      if (state.status === "failed") return "Retry download";
+                      return "Download";
+                    })()}
+                  </button>
+                )}
               <button
                 type="button"
                 onClick={() => setActiveIndex(null)}

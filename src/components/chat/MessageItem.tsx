@@ -18,7 +18,6 @@ import {
   MessageStickerPreview,
 } from "./message";
 import {
-  useMyTopReactions,
   useMessageReactions,
   useSaveMessageReaction,
 } from "@/src/hooks/useMessageReaction";
@@ -38,6 +37,7 @@ export default function MessageItem({
   isMine,
   isGroup,
   currentUserId,
+  quickReactions: suppliedQuickReactions,
   groupMessages,
   onEditRequest,
   onReply,
@@ -69,8 +69,7 @@ export default function MessageItem({
   const { mutate: saveReaction, isPending: isSavingReaction } =
     useSaveMessageReaction(currentUserId, message.id);
 
-  const { data: quickReactions = ["👍", "❤️", "😂", "😮", "🙏", "🔥"] } =
-    useMyTopReactions();
+  const quickReactions = suppliedQuickReactions ?? ["👍", "❤️", "😂", "😮", "🙏", "🔥"];
   const { data: reactionData } = useMessageReactions(message.id, currentUserId);
   const reactionCounts = reactionData?.counts ?? {};
   const myReactions = reactionData?.myEmojis ?? [];

@@ -298,24 +298,40 @@ export default function MessageMixedMediaGallery({
                   <Trash2 size={18} />
                 </button>
               )}
-              {!isMine && getMediaDownloadState(getAttachmentMediaKey(activeItem)).status !== "downloaded" && (
-                <button
-                  type="button"
-                  disabled={getMediaDownloadState(getAttachmentMediaKey(activeItem)).status === "downloading"}
-                  onClick={() => void downloadItem(activeItem)}
-                  title={getMediaDownloadState(getAttachmentMediaKey(activeItem)).error || undefined}
-                  aria-label="Download current attachment"
-                  className="flex h-10 cursor-pointer items-center gap-2 rounded-full bg-white/15 px-4 text-sm font-medium transition hover:bg-white/25 disabled:cursor-wait disabled:opacity-60"
-                >
-                  {getMediaDownloadState(getAttachmentMediaKey(activeItem)).status === "downloading" ? <Loader2 size={18} className="animate-spin" /> : <Download size={17} />}
-                  {(() => {
-                    const state = getMediaDownloadState(getAttachmentMediaKey(activeItem));
-                    if (state.status === "downloading") return `${state.total ? Math.min(100, Math.round((state.loaded / state.total) * 100)) : 0}%`;
-                    if (state.status === "failed") return "Retry download";
-                    return "Download";
-                  })()}
-                </button>
-              )}
+              {!isMine &&
+                getMediaDownloadState(getAttachmentMediaKey(activeItem))
+                  .status !== "downloaded" && (
+                  <button
+                    type="button"
+                    disabled={
+                      getMediaDownloadState(getAttachmentMediaKey(activeItem))
+                        .status === "downloading"
+                    }
+                    onClick={() => void downloadItem(activeItem)}
+                    title={
+                      getMediaDownloadState(getAttachmentMediaKey(activeItem))
+                        .error || undefined
+                    }
+                    aria-label="Download current attachment"
+                    className="flex h-10 cursor-pointer items-center gap-2 rounded-full bg-white/15 px-4 text-sm font-medium transition hover:bg-white/25 disabled:cursor-wait disabled:opacity-60"
+                  >
+                    {getMediaDownloadState(getAttachmentMediaKey(activeItem))
+                      .status === "downloading" ? (
+                      <Loader2 size={18} className="animate-spin" />
+                    ) : (
+                      <Download size={17} />
+                    )}
+                    {(() => {
+                      const state = getMediaDownloadState(
+                        getAttachmentMediaKey(activeItem),
+                      );
+                      if (state.status === "downloading")
+                        return `${state.total ? Math.min(100, Math.round((state.loaded / state.total) * 100)) : 0}%`;
+                      if (state.status === "failed") return "Retry download";
+                      return "Download";
+                    })()}
+                  </button>
+                )}
               <button
                 type="button"
                 onClick={() => setActiveIndex(null)}

@@ -265,6 +265,7 @@ export default function ChatWindow({
         />
 
         <MessageList
+          conversationId={conversation.id}
           onReply={onReply}
           key={conversation.id}
           onForward={onForward}

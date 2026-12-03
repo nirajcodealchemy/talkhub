@@ -5,6 +5,10 @@ import { useTranslations } from "next-intl";
 import { ArrowDown, Loader2 } from "lucide-react";
 import { ChatMessage, GroupMember, MessageListProps, RenderMessage } from "@/src/types";
 import { useLayoutEffect, useMemo, useRef, useEffect, useState } from "react";
+import {
+  useConversationMessageReactions,
+  useMyTopReactions,
+} from "@/src/hooks/useMessageReaction";
 
 function getDateKey(dateString: string) {
   const date = new Date(dateString);
@@ -48,6 +52,7 @@ function getDateLabel(
 }
 
 export default function MessageList({
+  conversationId,
   isGroup,
   groupMembers = [],
   onReply,
@@ -63,6 +68,10 @@ export default function MessageList({
   typingMemberNames = [],
   onAtLatestChange,
 }: MessageListProps) {
+  const messageIds = useMemo(() => messages.map((message) => message.id), [messages]);
+  useConversationMessageReactions(conversationId, currentUserId, messageIds);
+  const { data: quickReactions = ["👍", "❤️", "😂", "😮", "🙏", "🔥"] } =
+    useMyTopReactions(currentUserId);
   const initialScrollDone = useRef(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -535,6 +544,7 @@ export default function MessageList({
                           null,
                       }}
                       currentUserId={currentUserId}
+                      quickReactions={quickReactions}
                       groupMessages={item.groupMessages}
                       isMine={item.message.sender_id === currentUserId}
                       isGroup={isGroup}
