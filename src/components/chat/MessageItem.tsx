@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChatMessage, MessageItemProps } from "@/src/types";
 import { useDeleteMessage } from "@/src/hooks";
@@ -95,6 +95,24 @@ export default function MessageItem({
       : message.attachment_url);
   const t = useTranslations("screen.chat.MessageItem");
   const isRead = !!message.read_at || message.status === "read";
+
+  useEffect(() => {
+    if (!isMine || process.env.NODE_ENV !== "development") return;
+    console.debug("[read-receipt] message tick state", {
+      messageId: message.id,
+      readAt: message.read_at,
+      deliveredAt: message.delivered_at,
+      status: message.status,
+      isRead,
+    });
+  }, [
+    isMine,
+    isRead,
+    message.delivered_at,
+    message.id,
+    message.read_at,
+    message.status,
+  ]);
 
   const isDelivered =
     isRead || !!message.delivered_at || message.status === "delivered";

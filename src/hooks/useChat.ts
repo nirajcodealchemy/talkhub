@@ -212,6 +212,9 @@ export function useMessages(conversationId: string, currentUserId?: string) {
           ...repliedMessages.map((message) => message.sender_id),
         ]),
       ];
+      const cachedDirectoryProfiles = queryClient.getQueryData<
+        CachedMessageProfile[]
+      >(["chat-users", userId]);
       const cachedConversation = queryClient
         .getQueryData<ChatConversation[]>(["conversations", userId])
         ?.find((conversation) => conversation.id === conversationId);
@@ -240,6 +243,9 @@ export function useMessages(conversationId: string, currentUserId?: string) {
           "profile",
           id,
         ]);
+        const directoryProfile = cachedDirectoryProfiles?.find(
+          (profile) => profile.id === id,
+        );
         const groupMember = cachedConversation?.group_members?.find(
           (member) => member.id === id,
         );
@@ -258,7 +264,8 @@ export function useMessages(conversationId: string, currentUserId?: string) {
                 avatar_url: cachedConversation.other_user_avatar,
               }
             : null;
-        const profile = cachedProfile ?? conversationProfile;
+        const profile =
+          cachedProfile ?? directoryProfile ?? conversationProfile;
         if (profile) replySenderMap.set(id, profile);
       }
 
@@ -1029,10 +1036,7 @@ export function useAddGroupMembers() {
     onSuccess: async (_, variables) => {
       await Promise.all([
         queryClient.invalidateQueries({
-          queryKey: ["conversations"],
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["messages", variables.conversationId],
+          queryKey: ["conversation-group-members", variables.conversationId],
         }),
       ]);
     },
@@ -1060,9 +1064,9 @@ export function usePromoteGroupMember() {
       return data;
     },
 
-    onSuccess: async () => {
+    onSuccess: async (_, variables) => {
       await queryClient.invalidateQueries({
-        queryKey: ["conversations"],
+        queryKey: ["conversation-group-members", variables.conversationId],
       });
     },
   });
@@ -1089,9 +1093,9 @@ export function useDemoteGroupMember() {
       return data;
     },
 
-    onSuccess: async () => {
+    onSuccess: async (_, variables) => {
       await queryClient.invalidateQueries({
-        queryKey: ["conversations"],
+        queryKey: ["conversation-group-members", variables.conversationId],
       });
     },
   });
@@ -1120,12 +1124,11 @@ export function useBanGroupMember() {
 
     onSuccess: async (_, variables) => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["conversations"] }),
         queryClient.invalidateQueries({
-          queryKey: ["bannedGroupMembers", variables.conversationId],
+          queryKey: ["conversation-group-members", variables.conversationId],
         }),
         queryClient.invalidateQueries({
-          queryKey: ["messages", variables.conversationId],
+          queryKey: ["bannedGroupMembers", variables.conversationId],
         }),
       ]);
     },
@@ -1155,12 +1158,11 @@ export function useUnbanGroupMember() {
 
     onSuccess: async (_, variables) => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["conversations"] }),
         queryClient.invalidateQueries({
-          queryKey: ["bannedGroupMembers", variables.conversationId],
+          queryKey: ["conversation-group-members", variables.conversationId],
         }),
         queryClient.invalidateQueries({
-          queryKey: ["messages", variables.conversationId],
+          queryKey: ["bannedGroupMembers", variables.conversationId],
         }),
       ]);
     },
@@ -1198,6 +1200,55 @@ export function useBannedGroupMembers(conversationId: string, enabled = true) {
 
     enabled: enabled && !!conversationId,
     staleTime: 30_000,
+  });
+}
+
+export function useConversationGroupMembers(
+  conversationId: string,
+  currentUserId: string,
+  enabled = true,
+) {
+  const supabase = createClient();
+
+  return useQuery({
+    queryKey: ["conversation-group-members", conversationId, currentUserId],
+    enabled: enabled && !!conversationId && !!currentUserId,
+    staleTime: 30_000,
+    queryFn: async () => {
+      const { data: members, error: membersError } = await supabase
+        .from("conversation_members")
+        .select("user_id, role, is_banned")
+        .eq("conversation_id", conversationId);
+
+      if (membersError) throw membersError;
+
+      const memberRows = members ?? [];
+      const memberIds = [...new Set(memberRows.map((member) => member.user_id))];
+      const { data: profiles, error: profilesError } = memberIds.length
+        ? await supabase
+            .from("profiles")
+            .select("id, username, full_name, avatar_url")
+            .in("id", memberIds)
+        : { data: [], error: null };
+
+      if (profilesError) throw profilesError;
+
+      const profilesById = new Map(
+        (profiles ?? []).map((profile) => [profile.id, profile]),
+      );
+
+      return memberRows.map((member) => {
+        const profile = profilesById.get(member.user_id);
+        return {
+          id: member.user_id,
+          role: member.role,
+          is_banned: member.is_banned,
+          username: profile?.username ?? null,
+          full_name: profile?.full_name ?? null,
+          avatar_url: profile?.avatar_url ?? null,
+        };
+      });
+    },
   });
 }
 

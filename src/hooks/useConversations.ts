@@ -14,9 +14,6 @@ export function useConversations(userId: string) {
 
   const onlineUserIds = useOnlineUsers(userId);
 
-  // Global listener must stay active on every page.
-  useRealtimeConversations(userId);
-
   const query = useQuery({
     queryKey: ["conversations", userId],
 
@@ -35,7 +32,6 @@ export function useConversations(userId: string) {
       const conversationIds = summaries.map(
         (conversation) => conversation.conversation_id,
       );
-
       // The conversation summary RPC does not guarantee avatar_url in its
       // result shape. Read group avatars from their source table instead.
       const { data: conversationRows, error: conversationsError } =
@@ -199,7 +195,7 @@ export function useConversations(userId: string) {
             // Its created/updated timestamps are initialization metadata and
             // must not move it above conversations with actual messages.
             conv.last_message_at ??
-            (conv.is_group ? conv.updated_at ?? conv.created_at ?? "" : ""),
+            (conv.is_group ? (conv.updated_at ?? conv.created_at ?? "") : ""),
 
           last_message_sender: conv.last_message_sender_id ?? undefined,
 
@@ -230,6 +226,14 @@ export function useConversations(userId: string) {
     refetchOnMount: false,
     refetchOnWindowFocus: false,
   });
+
+  // Keep realtime subscriptions aligned with the conversations returned by
+  // the query. The realtime hook needs these IDs to subscribe to each chat.
+  const conversationIds = useMemo(
+    () => (query.data ?? []).map((conversation) => conversation.id),
+    [query.data],
+  );
+  useRealtimeConversations(userId, conversationIds);
 
   // 7. Update online status without refetching conversations.
   const conversations = useMemo(() => {

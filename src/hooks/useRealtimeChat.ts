@@ -8,6 +8,7 @@ import { getSignedAttachmentUrl } from "@/src/utils/signedAttachmentUrls";
 import {
   messageDeletionKey,
   patchCachedMessage,
+  patchCachedMessageStatus,
   upsertCachedMessage,
   updateConversationPreview,
 } from "./messageCache";
@@ -21,7 +22,10 @@ import {
 
 const pendingDeliveryRequests = new Map<string, Promise<void>>();
 
-export function useRealtimeConversations(userId: string) {
+export function useRealtimeConversations(
+  userId: string,
+  conversationIds: string[],
+) {
   const supabase = useMemo(() => createClient(), []);
   const queryClient = useQueryClient();
 
@@ -42,8 +46,22 @@ export function useRealtimeConversations(userId: string) {
           table: "conversation_members",
           filter: `user_id=eq.${userId}`,
         },
-        () => {
+        (payload) => {
           setMembershipVersion((version) => version + 1);
+
+          const membership = (
+            payload.eventType === "DELETE" ? payload.old : payload.new
+          ) as { conversation_id?: string };
+          if (membership.conversation_id) {
+            void queryClient.invalidateQueries({
+              queryKey: [
+                "conversation-group-members",
+                membership.conversation_id,
+                userId,
+              ],
+              exact: true,
+            });
+          }
 
           void queryClient.invalidateQueries({
             queryKey: ["conversations", userId],
@@ -111,37 +129,97 @@ export function useRealtimeConversations(userId: string) {
   // 2. One channel handles messages, reactions, and conversation changes for
   // all conversations this user belongs to.
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || conversationIds.length === 0) return;
 
     let active = true;
     let channel: ReturnType<typeof supabase.channel> | null = null;
-
     const conversationKey = ["conversations", userId];
 
-    const setupSubscriptions = async () => {
-      // Fetch only this user's conversation IDs.
-      const { data: memberships, error } = await supabase
-        .from("conversation_members")
-        .select("conversation_id")
-        .eq("user_id", userId);
-
-      if (error) {
-        console.error("Failed to fetch conversation memberships:", error);
-        return;
-      }
-
+    const setupSubscriptions = () => {
       if (!active) return;
-
-      const conversationIds = [
-        ...new Set(
-          (memberships || []).map((membership) => membership.conversation_id),
-        ),
-      ];
-
-      if (!conversationIds.length) return;
-
+      const conversationIdSet = new Set(conversationIds);
       let newChannel = supabase.channel(
         `user-conversations:${userId}:${membershipVersion}`,
+      );
+
+      // Receipt updates use one channel binding, then route by the row's
+      // conversation_id. This avoids relying on a Postgres Changes filter for
+      // UPDATE events while preserving RLS-based visibility for this user.
+      newChannel = newChannel.on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "messages",
+        },
+
+        (payload) => {
+          const updated = payload.new as ChatMessage;
+          const conversationId = updated.conversation_id;
+          if (process.env.NODE_ENV === "development") {
+            console.debug("[read-receipt] realtime message update", {
+              id: updated.id,
+              conversationId,
+              senderId: updated.sender_id,
+              readAt: updated.read_at,
+              conversationSubscribed: conversationIdSet.has(conversationId),
+            });
+          }
+          if (
+            !updated.id ||
+            !conversationId ||
+            !conversationIdSet.has(conversationId)
+          ) {
+            return;
+          }
+
+          patchCachedMessageStatus(queryClient, conversationId, updated);
+          if (process.env.NODE_ENV === "development") {
+            console.debug("[read-receipt] realtime cache patch applied", {
+              id: updated.id,
+              conversationId,
+              readAt: updated.read_at,
+            });
+          }
+
+          queryClient.setQueryData<ChatConversation[]>(
+            conversationKey,
+            (conversations) =>
+              conversations?.map((conversation) => {
+                if (
+                  conversation.id !== conversationId ||
+                  conversation.last_message_id !== updated.id
+                ) {
+                  return conversation;
+                }
+
+                const isDeleted = updated.is_deleted_for_everyone === true;
+                return {
+                  ...conversation,
+                  last_message_delivered: isDeleted
+                    ? false
+                    : conversation.last_message_delivered ||
+                      !!updated.delivered_at,
+                  last_message_read: isDeleted
+                    ? false
+                    : conversation.last_message_read || !!updated.read_at,
+                  ...(updated.is_deleted_for_everyone !== undefined
+                    ? {
+                        is_deleted_for_everyone: isDeleted,
+                        is_deleted: isDeleted || conversation.is_deleted_for_me,
+                        last_message: isDeleted ? "" : updated.content || "",
+                        last_message_type: isDeleted
+                          ? "deleted"
+                          : updated.message_type || "text",
+                        last_message_media_url: isDeleted
+                          ? null
+                          : (updated.sticker_url ?? null),
+                      }
+                    : {}),
+                };
+              }),
+          );
+        },
       );
 
       for (const conversationId of conversationIds) {
@@ -154,14 +232,14 @@ export function useRealtimeConversations(userId: string) {
             filter: `conversation_id=eq.${conversationId}`,
           },
           (payload) => {
-            const member = (payload.eventType === "DELETE"
-              ? payload.old
-              : payload.new) as { user_id?: string };
+            const member = (
+              payload.eventType === "DELETE" ? payload.old : payload.new
+            ) as { user_id?: string };
             // The dedicated user-membership channel handles this user's own
             // joins, bans and removals. This listener covers other members.
             if (!member.user_id || member.user_id === userId) return;
             void queryClient.invalidateQueries({
-              queryKey: conversationKey,
+              queryKey: ["conversation-group-members", conversationId, userId],
               exact: true,
             });
           },
@@ -200,7 +278,8 @@ export function useRealtimeConversations(userId: string) {
               const groupMember = cachedConversation?.group_members?.find(
                 (member) => member.id === message.sender_id,
               );
-              const senderProfile = existing?.sender_profile ??
+              const senderProfile =
+                existing?.sender_profile ??
                 (groupMember
                   ? {
                       id: groupMember.id,
@@ -220,15 +299,21 @@ export function useRealtimeConversations(userId: string) {
               let attachmentUrl = existing?.attachment_url ?? null;
               if (isObserved && message.attachment_path && !attachmentUrl) {
                 try {
-                  attachmentUrl = await getSignedAttachmentUrl(message.attachment_path);
+                  attachmentUrl = await getSignedAttachmentUrl(
+                    message.attachment_path,
+                  );
                 } catch (error) {
-                  console.error("Realtime attachment URL signing failed:", error);
+                  console.error(
+                    "Realtime attachment URL signing failed:",
+                    error,
+                  );
                 }
               }
               const replyToMessage = message.reply_to_id
-                ? cachedPages?.pages
+                ? (cachedPages?.pages
                     .flat()
-                    .find((cached) => cached.id === message.reply_to_id) ?? null
+                    .find((cached) => cached.id === message.reply_to_id) ??
+                  null)
                 : null;
               upsertCachedMessage(queryClient, conversationId, {
                 ...message,
@@ -259,71 +344,14 @@ export function useRealtimeConversations(userId: string) {
                   .catch((error) => {
                     console.error("Delivery receipt failed:", error);
                   })
-                  .finally(() => pendingDeliveryRequests.delete(conversationId));
+                  .finally(() =>
+                    pendingDeliveryRequests.delete(conversationId),
+                  );
                 pendingDelivery = deliveryRequest;
                 pendingDeliveryRequests.set(conversationId, deliveryRequest);
               }
               await pendingDelivery;
             }
-          },
-        );
-
-        // UPDATE: Read receipts, delivery receipts and message edits.
-        newChannel = newChannel.on(
-          "postgres_changes",
-          {
-            event: "UPDATE",
-            schema: "public",
-            table: "messages",
-            filter: `conversation_id=eq.${conversationId}`,
-          },
-          (payload) => {
-            const updated = payload.new as ChatMessage;
-            patchCachedMessage(queryClient, conversationId, updated.id, {
-              ...updated,
-              status: updated.read_at
-                ? "read"
-                : updated.delivered_at
-                  ? "delivered"
-                  : "sent",
-            });
-
-            // Update the latest message indicators immediately.
-            queryClient.setQueryData(
-              conversationKey,
-              (old: ChatConversation[] | undefined) => {
-                if (!old) return old;
-
-                return old.map((conversation) => {
-                  if (
-                    conversation.id !== updated.conversation_id ||
-                    conversation.last_message_id !== updated.id
-                  ) {
-                    return conversation;
-                  }
-
-                  return {
-                    ...conversation,
-                    last_message_delivered: updated.is_deleted_for_everyone
-                      ? false
-                      : !!updated.delivered_at,
-                    last_message_read: updated.is_deleted_for_everyone
-                      ? false
-                      : !!updated.read_at,
-                    last_message: updated.is_deleted_for_everyone
-                      ? "This message was deleted"
-                      : updated.content || "",
-                    last_message_type: updated.is_deleted_for_everyone
-                      ? "deleted"
-                      : updated.message_type,
-                    last_message_media_url: updated.is_deleted_for_everyone
-                      ? null
-                      : updated.sticker_url ?? null,
-                  };
-                });
-              },
-            );
-
           },
         );
 
@@ -426,7 +454,7 @@ export function useRealtimeConversations(userId: string) {
       });
     };
 
-    void setupSubscriptions();
+    setupSubscriptions();
 
     return () => {
       active = false;
@@ -435,5 +463,5 @@ export function useRealtimeConversations(userId: string) {
         void supabase.removeChannel(channel);
       }
     };
-  }, [userId, supabase, queryClient, membershipVersion]);
+  }, [userId, supabase, queryClient, membershipVersion, conversationIds]);
 }

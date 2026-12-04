@@ -19,6 +19,7 @@ import {
   useMessages,
   useSendMessage,
   useConversations,
+  useConversationGroupMembers,
   useSendAttachment,
   useForwardMessage,
   useSendImageGroup,
@@ -48,6 +49,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   const t = useTranslations("screen.chat.ChatScreen");
   const queryClient = useQueryClient();
   const supabase = useMemo(() => createClient(), []);
+  const [selectedId, setSelectedId] = useState<string>("");
 
   const {
     data: dbConversations,
@@ -74,8 +76,9 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   const { mutateAsync: forwardMessage, isPending: isForwarding } =
     useForwardMessage();
 
-  const [selectedId, setSelectedId] = useState<string>("");
   const [isViewingLatest, setIsViewingLatest] = useState(false);
+  const [isDocumentVisible, setIsDocumentVisible] = useState(false);
+  const [readRetryVersion, setReadRetryVersion] = useState(0);
   const [typingMembers, setTypingMembers] = useState<{
     conversationId: string;
     names: string[];
@@ -83,10 +86,27 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
 
   const previousUserId = useRef(currentUserId);
   const readRequestsRef = useRef(new Set<string>());
-  const failedReadRequestsRef = useRef(new Set<string>());
+  const retryReadRequestsRef = useRef(new Set<string>());
   const messageInputRef = useRef<HTMLTextAreaElement>(null);
   const handleClearComposerReady = useCallback((clear: (() => void) | null) => {
     clearComposerRef.current = clear;
+  }, []);
+
+  useEffect(() => {
+    const updateVisibility = () => {
+      setIsDocumentVisible(document.visibilityState === "visible");
+    };
+
+    updateVisibility();
+    document.addEventListener("visibilitychange", updateVisibility);
+    window.addEventListener("focus", updateVisibility);
+    window.addEventListener("blur", updateVisibility);
+
+    return () => {
+      document.removeEventListener("visibilitychange", updateVisibility);
+      window.removeEventListener("focus", updateVisibility);
+      window.removeEventListener("blur", updateVisibility);
+    };
   }, []);
 
   useEffect(() => {
@@ -106,8 +126,6 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
         exact: true,
       });
     }
-
-    failedReadRequestsRef.current.clear();
 
     // Clear cached message queries to prevent old messages appearing.
     queryClient.removeQueries({
@@ -135,9 +153,20 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
       if (
         !conversationId ||
         !currentUserId ||
-        readRequestsRef.current.has(conversationId) ||
-        failedReadRequestsRef.current.has(conversationId)
+        readRequestsRef.current.has(conversationId)
       ) {
+        if (
+          conversationId &&
+          currentUserId &&
+          readRequestsRef.current.has(conversationId)
+        ) {
+          retryReadRequestsRef.current.add(conversationId);
+          if (process.env.NODE_ENV === "development") {
+            console.debug("[read-receipt] queued overlapping read", {
+              conversationId,
+            });
+          }
+        }
         return;
       }
 
@@ -162,66 +191,96 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
 
       if (!conversationHasUnread && !messagesHaveUnread) return;
 
-      readRequestsRef.current.add(conversationId);
-      const readAt = new Date().toISOString();
+      const messageIdsAtRequestStart = new Set(
+        cachedMessages?.pages
+          .flat()
+          .filter(
+            (message) =>
+              message.sender_id !== currentUserId && !message.read_at,
+          )
+          .map((message) => message.id) ?? [],
+      );
 
-      // Update the sidebar and any cached message page immediately. The RPC
-      // runs independently of the selected conversation, so switching chats
-      // cannot cancel this conversation's read receipt.
-      queryClient.setQueryData(
-        conversationKey,
-        (oldData: ChatConversation[] | undefined) =>
-          oldData?.map((conversation) =>
-            conversation.id === conversationId
-              ? {
-                  ...conversation,
-                  unread_count: 0,
-                  last_message_read:
-                    conversation.last_message_sender !== currentUserId
-                      ? true
-                      : conversation.last_message_read,
-                }
-              : conversation,
-          ),
-      );
-      queryClient.setQueryData(
-        messagesKey,
-        (
-          oldData:
-            | { pages: ChatMessage[][]; pageParams: unknown[] }
-            | undefined,
-        ) =>
-          oldData
-            ? {
-                ...oldData,
-                pages: oldData.pages.map((page) =>
-                  page.map((message) =>
-                    message.sender_id !== currentUserId && !message.read_at
-                      ? { ...message, read_at: readAt, status: "read" }
-                      : message,
-                  ),
-                ),
-              }
-            : oldData,
-      );
+      readRequestsRef.current.add(conversationId);
 
       try {
-        const { error } = await supabase.rpc(
+        if (process.env.NODE_ENV === "development") {
+          console.debug("[read-receipt] RPC started", { conversationId });
+        }
+        const { data, error } = await supabase.rpc(
           "mark_conversation_messages_read",
           { p_conversation_id: conversationId },
         );
 
         if (error) throw error;
-      } catch (error) {
-        console.error("Read receipt error:", error);
-        failedReadRequestsRef.current.add(conversationId);
+        if (typeof data !== "number") {
+          throw new Error("The read receipt request returned an invalid count.");
+        }
+        if (process.env.NODE_ENV === "development") {
+          console.debug("[read-receipt] RPC confirmed", {
+            conversationId,
+            updatedCount: data,
+          });
+        }
 
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: conversationKey }),
-          queryClient.invalidateQueries({ queryKey: messagesKey }),
-        ]);
+        // The RPC has confirmed that all unread incoming messages are now
+        // read. Reflect that result locally; a failed request leaves the cache
+        // untouched and can be retried the next time this conversation is read.
+        const confirmedReadAt = new Date().toISOString();
+        queryClient.setQueryData(
+          messagesKey,
+          (
+            oldData:
+              | { pages: ChatMessage[][]; pageParams: unknown[] }
+              | undefined,
+          ) => {
+            if (!oldData) return oldData;
+
+            const markRead = (message: ChatMessage) =>
+              messageIdsAtRequestStart.has(message.id)
+                ? { ...message, read_at: confirmedReadAt, status: "read" as const }
+                : message;
+
+            return {
+              ...oldData,
+              pages: oldData.pages.map((page) =>
+                page.map((message) => {
+                  const updated = markRead(message);
+                  return message.reply_to_message
+                    ? {
+                        ...updated,
+                        reply_to_message: markRead(message.reply_to_message),
+                      }
+                    : updated;
+                }),
+              ),
+            };
+          },
+        );
+        if (!retryReadRequestsRef.current.has(conversationId)) {
+          queryClient.setQueryData(
+            conversationKey,
+            (oldData: ChatConversation[] | undefined) =>
+              oldData?.map((conversation) =>
+                conversation.id === conversationId
+                  ? { ...conversation, unread_count: 0 }
+                  : conversation,
+              ),
+          );
+        }
+        if (process.env.NODE_ENV === "development") {
+          console.debug("[read-receipt] local cache synchronized", {
+            conversationId,
+            messageQueryKey: messagesKey,
+          });
+        }
+      } catch (error) {
+        console.error("[read-receipt] RPC failed", { conversationId, error });
       } finally {
         readRequestsRef.current.delete(conversationId);
+        if (retryReadRequestsRef.current.delete(conversationId)) {
+          setReadRetryVersion((version) => version + 1);
+        }
       }
     },
     [currentUserId, queryClient, supabase],
@@ -230,15 +289,41 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   // Mark messages read only while the latest messages are in view. A live
   // insert while the user reads older messages must remain unread.
   useEffect(() => {
-    if (!isViewingLatest) return;
+    if (!isViewingLatest || !isDocumentVisible) return;
     void markConversationRead(selectedId);
-  }, [selectedId, dbMessages, isViewingLatest, markConversationRead]);
+  }, [
+    selectedId,
+    dbMessages,
+    isViewingLatest,
+    isDocumentVisible,
+    readRetryVersion,
+    markConversationRead,
+  ]);
 
   // SELECTED CONVERSATION DATA
 
-  const selectedConversation = conversations.find(
+  const selectedConversationSummary = conversations.find(
     (conversation) => conversation.id === selectedId,
   );
+  const groupMembersQuery = useConversationGroupMembers(
+    selectedId,
+    currentUserId,
+    !!selectedConversationSummary?.is_group,
+  );
+  const selectedConversation = selectedConversationSummary
+    ? {
+        ...selectedConversationSummary,
+        group_members: selectedConversationSummary.is_group
+          ? (groupMembersQuery.data ??
+            selectedConversationSummary.group_members ??
+            [])
+          : [],
+        group_member_count: selectedConversationSummary.is_group
+          ? (groupMembersQuery.data?.length ??
+            selectedConversationSummary.group_member_count)
+          : 0,
+      }
+    : undefined;
 
   const conversationWithMessages = selectedConversation
     ? {
@@ -253,7 +338,6 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
     if (id === selectedId) return;
 
     setTypingMembers(null);
-    failedReadRequestsRef.current.delete(id);
     setIsViewingLatest(false);
     setSelectedId(id);
   }
@@ -286,7 +370,6 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
       await refetchConversations();
 
       setTypingMembers(null);
-      failedReadRequestsRef.current.delete(conversationId);
       setIsViewingLatest(false);
       setSelectedId(conversationId);
     } catch (error) {
@@ -338,7 +421,15 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
     if (mediaUploadLock.current) return;
     mediaUploadLock.current = true;
     let uploadedBytes = 0;
-    if (isVideo || isAudio) setMediaUpload({ file, uploaded: 0, total: file.size, error: null, kind: isVideo ? "video" : "audio", replyToId });
+    if (isVideo || isAudio)
+      setMediaUpload({
+        file,
+        uploaded: 0,
+        total: file.size,
+        error: null,
+        kind: isVideo ? "video" : "audio",
+        replyToId,
+      });
 
     try {
       await sendAttachment({
@@ -348,7 +439,14 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
         onProgress: (uploaded, total) => {
           uploadedBytes = uploaded;
           if (isVideo || isAudio) {
-            setMediaUpload({ file, uploaded, total, error: null, kind: isVideo ? "video" : "audio", replyToId });
+            setMediaUpload({
+              file,
+              uploaded,
+              total,
+              error: null,
+              kind: isVideo ? "video" : "audio",
+              replyToId,
+            });
           }
         },
       });
@@ -360,7 +458,10 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
           file,
           uploaded: uploadedBytes,
           total: file.size,
-          error: error instanceof Error ? error.message : "Upload failed. Please try again.",
+          error:
+            error instanceof Error
+              ? error.message
+              : "Upload failed. Please try again.",
           kind: isVideo ? "video" : "audio",
           replyToId,
         });
@@ -402,7 +503,14 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
     mediaUploadLock.current = true;
     const total = files.reduce((sum, file) => sum + file.size, 0);
     let uploaded = 0;
-    setMediaUpload({ file: files[0], uploaded: 0, total, error: null, kind: "video", replyToId });
+    setMediaUpload({
+      file: files[0],
+      uploaded: 0,
+      total,
+      error: null,
+      kind: "video",
+      replyToId,
+    });
 
     try {
       await sendVideoGroup({
@@ -412,7 +520,14 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
         replyToId,
         onProgress: (loaded, allBytes) => {
           uploaded = loaded;
-          setMediaUpload({ file: files[0], uploaded: loaded, total: allBytes, error: null, kind: "video", replyToId });
+          setMediaUpload({
+            file: files[0],
+            uploaded: loaded,
+            total: allBytes,
+            error: null,
+            kind: "video",
+            replyToId,
+          });
         },
       });
       setMediaUpload(null);
@@ -422,7 +537,10 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
         file: files[0],
         uploaded,
         total,
-        error: error instanceof Error ? error.message : "Video upload failed. Please try again.",
+        error:
+          error instanceof Error
+            ? error.message
+            : "Video upload failed. Please try again.",
         kind: "video",
         replyToId,
         retry: () => handleVideoAttachments(files, caption, replyToId),

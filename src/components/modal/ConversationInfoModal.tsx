@@ -2,11 +2,13 @@
 
 import Avatar from "../common/Avatar";
 import { createPortal } from "react-dom";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import { getAvatarUrl } from "@/src/utils/avatar";
 import { Phone, UserRound, X } from "lucide-react";
 import { ConversationModalProps } from "@/src/types/chat";
+import { useQuery } from "@tanstack/react-query";
+import { createClient } from "@/src/lib";
 
 export default function ConversationInfoModal({
   isOpen,
@@ -14,6 +16,23 @@ export default function ConversationInfoModal({
   onClose,
 }: ConversationModalProps) {
   const [mounted, setMounted] = useState(false);
+  const supabase = useMemo(() => createClient(), []);
+
+  const phoneQuery = useQuery({
+    queryKey: ["profile-phone", userId?.other_user_id],
+    enabled: isOpen && !!userId?.other_user_id,
+    staleTime: 5 * 60_000,
+    gcTime: 30 * 60_000,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("phone")
+        .eq("id", userId!.other_user_id!)
+        .maybeSingle();
+      if (error) throw error;
+      return data?.phone ?? null;
+    },
+  });
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -114,7 +133,9 @@ export default function ConversationInfoModal({
                   {t("phoneNumber")}
                 </p>
                 <p className="text-sm font-medium text-foreground">
-                  {userId?.other_user_phone || t("notProvided")}
+                  {phoneQuery.data ||
+                    userId?.other_user_phone ||
+                    t("notProvided")}
                 </p>
               </div>
             </div>

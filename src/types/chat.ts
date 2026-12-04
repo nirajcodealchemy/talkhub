@@ -57,7 +57,7 @@ export type ChatConversation = {
   last_message: string;
   unread_count: number;
   messages: ChatMessage[];
-  other_user_phone: string;
+  other_user_phone?: string | null;
   other_user_avatar: string;
   last_message_time: string;
   avatar_url?: string | null;
@@ -78,7 +78,8 @@ export type ChatConversation = {
 
 type Info = {
   name: string;
-  other_user_phone: string;
+  other_user_id?: string | null;
+  other_user_phone?: string | null;
   other_user_avatar: string;
 };
 
