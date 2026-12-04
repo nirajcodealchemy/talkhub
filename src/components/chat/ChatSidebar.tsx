@@ -27,6 +27,8 @@ import {
   Video,
   Film,
   Tag,
+  Check,
+  CheckCheck,
 } from "lucide-react";
 import Avatar from "../common/Avatar";
 
@@ -93,6 +95,45 @@ function GroupLastMessagePreview({
   }
 
   return <span>{conversation.last_message || "Group created"}</span>;
+}
+
+function GroupLastMessageStatus({
+  conversation,
+  currentUserId,
+}: {
+  conversation: ChatConversation;
+  currentUserId?: string;
+}) {
+  if (
+    !currentUserId ||
+    conversation.last_message_sender !== currentUserId
+  ) {
+    return null;
+  }
+
+  if (conversation.last_message_read) {
+    return (
+      <CheckCheck
+        size={15}
+        aria-label="Read"
+        className="shrink-0 text-conversation-item-reads"
+      />
+    );
+  }
+
+  if (conversation.last_message_delivered) {
+    return (
+      <CheckCheck
+        size={15}
+        aria-label="Delivered"
+        className="shrink-0 text-grey-400"
+      />
+    );
+  }
+
+  return (
+    <Check size={15} aria-label="Sent" className="shrink-0 text-grey-400" />
+  );
 }
 
 export default function ChatSidebar({
@@ -381,6 +422,10 @@ export default function ChatSidebar({
                       </div>
 
                       <p className="flex min-w-0 items-center gap-1 truncate text-xs text-muted-foreground">
+                        <GroupLastMessageStatus
+                          conversation={group}
+                          currentUserId={currentUserId}
+                        />
                         <GroupLastMessagePreview conversation={group} />
                       </p>
                     </div>
