@@ -25,6 +25,7 @@ export default function ChatWindow({
   onAttachments,
   onVideoAttachments,
   onMixedMediaAttachments,
+  onUploadBatchChange,
   onClearComposerReady,
   currentUserId,
   isLoadingOlder,
@@ -395,6 +396,7 @@ export default function ChatWindow({
           onAttachments={onAttachments}
           onVideoAttachments={onVideoAttachments}
           onMixedMediaAttachments={onMixedMediaAttachments}
+          onUploadBatchChange={onUploadBatchChange}
           onClearComposerReady={onClearComposerReady}
           editingMessage={editingMessage}
           onCancelEdit={handleCancelEdit}

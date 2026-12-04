@@ -30,6 +30,7 @@ export default function MessageInput({
   onAttachments,
   onVideoAttachments,
   onMixedMediaAttachments,
+  onUploadBatchChange,
   onClearComposerReady,
   onCancelReply,
   conversationId,
@@ -54,6 +55,18 @@ export default function MessageInput({
   const dragCounter = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const pendingAttachmentFocusConversationId = useRef<string | null>(null);
+
+  useEffect(() => {
+    const requestedConversationId =
+      pendingAttachmentFocusConversationId.current;
+    if (requestedConversationId === null) return;
+
+    pendingAttachmentFocusConversationId.current = null;
+    if (requestedConversationId !== conversationId) return;
+
+    textareaRef.current?.focus({ preventScroll: true });
+  }, [selectedFiles, conversationId]);
 
   const t = useTranslations("screen.chat.MessageInput");
 
@@ -64,6 +77,22 @@ export default function MessageInput({
 
     if (message.deleted_for_me) {
       return t("replyPreview.deletedForMe");
+    }
+
+    const mediaGroupPreview = message.media_group_reply_preview;
+    if (mediaGroupPreview) {
+      const parts: string[] = [];
+      if (mediaGroupPreview.photoCount > 0) {
+        parts.push(
+          t("replyPreview.photos", { count: mediaGroupPreview.photoCount }),
+        );
+      }
+      if (mediaGroupPreview.videoCount > 0) {
+        parts.push(
+          t("replyPreview.videos", { count: mediaGroupPreview.videoCount }),
+        );
+      }
+      return parts.join(", ");
     }
 
     const messageType = message.message_type;
@@ -244,6 +273,9 @@ export default function MessageInput({
   const addFiles = (files: FileList | File[]) => {
     if (isBanned) return;
     const newFiles = Array.from(files);
+    if (newFiles.length > 0) {
+      pendingAttachmentFocusConversationId.current = conversationId;
+    }
 
     setSelectedFiles((previous) => {
       const uniqueFiles = newFiles.filter(
@@ -306,43 +338,66 @@ export default function MessageInput({
         if (file.type.startsWith("image/")) return "image";
         if (file.type.startsWith("video/")) return "video";
         const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
-        if (["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif"].includes(extension)) return "image";
-        if (["mp4", "m4v", "mov", "webm", "ogv"].includes(extension)) return "video";
+        if (
+          [
+            "jpg",
+            "jpeg",
+            "png",
+            "gif",
+            "webp",
+            "heic",
+            "heif",
+            "avif",
+          ].includes(extension)
+        )
+          return "image";
+        if (["mp4", "m4v", "mov", "webm", "ogv"].includes(extension))
+          return "video";
         return null;
       };
-      const imageFiles = selectedFiles.filter((file) => getMediaKind(file) === "image");
-      const videoFiles = selectedFiles.filter((file) => getMediaKind(file) === "video");
-      const otherFiles = selectedFiles.filter((file) =>
-        !imageFiles.includes(file) && !videoFiles.includes(file),
+      const imageFiles = selectedFiles.filter(
+        (file) => getMediaKind(file) === "image",
+      );
+      const videoFiles = selectedFiles.filter(
+        (file) => getMediaKind(file) === "video",
+      );
+      const otherFiles = selectedFiles.filter(
+        (file) => !imageFiles.includes(file) && !videoFiles.includes(file),
       );
       const hasMixedMedia = imageFiles.length > 0 && videoFiles.length > 0;
-      const mixedMediaFiles = selectedFiles.filter((file) =>
-        imageFiles.includes(file) || videoFiles.includes(file),
+      const mixedMediaFiles = selectedFiles.filter(
+        (file) => imageFiles.includes(file) || videoFiles.includes(file),
       );
 
       if (selectedSticker) {
         // Send sticker and caption as one message.
         await onSend(value, replyTo?.id, selectedSticker, selectedStickerType);
       } else {
-        // Keep existing image and file behavior when no sticker is selected.
-        if (hasMixedMedia) {
-          await onMixedMediaAttachments?.(mixedMediaFiles, value, replyTo?.id);
-        } else if (imageFiles.length > 0) {
-          await onAttachments?.(imageFiles, value, replyTo?.id);
-        } else if (videoFiles.length > 1) {
-          await onVideoAttachments?.(videoFiles, value, replyTo?.id);
-        } else if (value) {
-          await onSend(value, replyTo?.id);
-        }
+        const isUploadBatch = selectedFiles.length > 1;
+        if (isUploadBatch) onUploadBatchChange?.(true);
+        try {
+          // Keep existing image and file behavior when no sticker is selected.
+          if (hasMixedMedia) {
+            await onMixedMediaAttachments?.(mixedMediaFiles, value, replyTo?.id);
+          } else if (imageFiles.length > 0) {
+            await onAttachments?.(imageFiles, value, replyTo?.id);
+          } else if (videoFiles.length > 1) {
+            await onVideoAttachments?.(videoFiles, value, replyTo?.id);
+          } else if (value) {
+            await onSend(value, replyTo?.id);
+          }
 
-        if (!hasMixedMedia && videoFiles.length === 1) {
-          await onAttachment?.(videoFiles[0], replyTo?.id);
-        }
+          if (!hasMixedMedia && videoFiles.length === 1) {
+            await onAttachment?.(videoFiles[0], replyTo?.id);
+          }
 
-        for (const file of otherFiles) {
-          await onAttachment?.(file, replyTo?.id);
+          for (const file of otherFiles) {
+            await onAttachment?.(file, replyTo?.id);
+          }
+          if (selectedFiles.length > 0) onCancelReply?.();
+        } finally {
+          if (isUploadBatch) onUploadBatchChange?.(false);
         }
-        if (selectedFiles.length > 0) onCancelReply?.();
       }
       // Hide suggestions after the first successful send
       setSuggestionsDismissed(true);
@@ -358,7 +413,11 @@ export default function MessageInput({
     } catch (error) {
       console.error("Message sending failed:", error);
       console.error("Error details:", JSON.stringify(error, null, 2));
-      setSendError(error instanceof Error ? error.message : "Unable to send attachment. Please try again.");
+      setSendError(
+        error instanceof Error
+          ? error.message
+          : "Unable to send attachment. Please try again.",
+      );
     } finally {
       setIsSending(false);
     }
@@ -431,7 +490,7 @@ export default function MessageInput({
   return (
     <div>
       {showSuggestions && (
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-hide bg-transparent px-5 py-3">
+        <div className="block items-center gap-2 pb-1 scrollbar-hide bg-transparent px-5 py-3 sm:flex">
           {MESSAGE_SUGGESTIONS.map((suggestion) => (
             <button
               key={suggestion}
@@ -651,7 +710,11 @@ export default function MessageInput({
                 }}
               />
 
-              {sendError && <p role="alert" className="max-w-64 text-xs text-destructive">{sendError}</p>}
+              {sendError && (
+                <p role="alert" className="max-w-64 text-xs text-destructive">
+                  {sendError}
+                </p>
+              )}
 
               <button
                 type="button"

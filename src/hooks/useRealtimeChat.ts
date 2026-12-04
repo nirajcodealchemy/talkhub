@@ -6,6 +6,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { ChatConversation, ChatMessage } from "../types";
 import { getSignedAttachmentUrl } from "@/src/utils/signedAttachmentUrls";
 import {
+  buildMediaGroupReplyPreview,
+  type MessageWithDeletionRows,
+} from "@/src/utils/mediaGroupReplyPreview";
+import {
   patchConversationMessageDeletion,
   patchCachedMessageStatus,
   updateConversationPreview,
@@ -95,6 +99,21 @@ export function useRealtimeConversations(
           queryClient.setQueryData(
             ["message-deletion", deletedMessageId, userId],
             isDeleted,
+          );
+          queryClient.setQueriesData<MessageWithDeletionRows[]>(
+            { queryKey: ["media-group-reply"] },
+            (rows) =>
+              rows?.map((row) =>
+                row.id === deletedMessageId
+                  ? {
+                      ...row,
+                      deleted_for_me: isDeleted,
+                      message_deletions: isDeleted
+                        ? [{ message_id: deletedMessageId }]
+                        : [],
+                    }
+                  : row,
+              ),
           );
 
           for (const cachedQuery of queryClient.getQueryCache().findAll({
@@ -213,7 +232,17 @@ export function useRealtimeConversations(
                   cachedPages?.pages
                     ?.flat()
                     .find((item) => item.id === message.reply_to_id) ?? null;
-                if (!message.reply_to_message) {
+                const cachedReplyHasGroupPreview =
+                  !!message.reply_to_message &&
+                  Object.prototype.hasOwnProperty.call(
+                    message.reply_to_message,
+                    "media_group_reply_preview",
+                  );
+                if (
+                  !message.reply_to_message ||
+                  (message.reply_to_message.media_group_id &&
+                    !cachedReplyHasGroupPreview)
+                ) {
                   const { data: replyRow, error: replyError } = await supabase
                     .from("messages")
                     .select("*")
@@ -289,6 +318,88 @@ export function useRealtimeConversations(
                         );
                       }
                     }
+                    let mediaGroupReplyPreview = null;
+                    if (replyRow.media_group_id) {
+                      const groupCacheKey = [
+                        "media-group-reply",
+                        eventConversationId,
+                        replyRow.media_group_id,
+                      ] as const;
+                      let groupRows =
+                        queryClient.getQueryData<MessageWithDeletionRows[]>(
+                          groupCacheKey,
+                        );
+                      if (!groupRows) {
+                        const { data: fetchedGroupRows, error: groupError } =
+                          await supabase
+                            .from("messages")
+                            .select("*, message_deletions(message_id)")
+                            .eq("conversation_id", eventConversationId)
+                            .eq("media_group_id", replyRow.media_group_id)
+                            .order("media_group_order", {
+                              ascending: true,
+                              nullsFirst: false,
+                            })
+                            .order("created_at", { ascending: true });
+                        if (groupError) {
+                          console.error(
+                            "Realtime reply media group lookup failed:",
+                            groupError,
+                          );
+                        } else {
+                          groupRows = (fetchedGroupRows ?? []) as MessageWithDeletionRows[];
+                          queryClient.setQueryData(groupCacheKey, groupRows);
+                        }
+                      }
+
+                      if (groupRows) {
+                        const hiddenGroupIds = new Set<string>();
+                        for (const groupRow of groupRows) {
+                          const cachedHidden = queryClient.getQueryData<boolean>([
+                            "message-deletion",
+                            groupRow.id,
+                            userId,
+                          ]);
+                          if (
+                            cachedHidden === true ||
+                            groupRow.message_deletions?.some(
+                              (item) => item.message_id === groupRow.id,
+                            )
+                          ) {
+                            hiddenGroupIds.add(groupRow.id);
+                          }
+                        }
+                        const groupPreview = buildMediaGroupReplyPreview(
+                          groupRows,
+                          hiddenGroupIds,
+                          new Map(),
+                        );
+                        const previewUrls = new Map<string, string>();
+                        if (
+                          groupPreview?.thumbnailPath &&
+                          hasActiveObserver
+                        ) {
+                          try {
+                            previewUrls.set(
+                              groupPreview.thumbnailPath,
+                              await getSignedAttachmentUrl(
+                                groupPreview.thumbnailPath,
+                              ),
+                            );
+                          } catch (error) {
+                            console.error(
+                              "Realtime reply media thumbnail URL failed:",
+                              error,
+                            );
+                          }
+                        }
+                        mediaGroupReplyPreview = buildMediaGroupReplyPreview(
+                          groupRows,
+                          hiddenGroupIds,
+                          previewUrls,
+                        );
+                      }
+                    }
                     message.reply_to_message = {
                       ...replyRow,
                       direction:
@@ -297,6 +408,7 @@ export function useRealtimeConversations(
                       is_own: replyRow.sender_id === userId,
                       sender_profile: replyProfile ?? null,
                       attachment_url: replyAttachmentUrl,
+                      media_group_reply_preview: mediaGroupReplyPreview,
                       reply_to_message: null,
                       deleted_for_me: !!deletedForMe,
                     } as ChatMessage;
@@ -374,6 +486,15 @@ export function useRealtimeConversations(
             );
 
             if (updated.is_deleted_for_everyone) {
+              queryClient.setQueriesData<MessageWithDeletionRows[]>(
+                { queryKey: ["media-group-reply"] },
+                (rows) =>
+                  rows?.map((row) =>
+                    row.id === updated.id
+                      ? { ...row, is_deleted_for_everyone: true }
+                      : row,
+                  ),
+              );
               patchConversationMessageDeletion(queryClient, [updated.id], {
                 is_deleted_for_everyone: true,
               });

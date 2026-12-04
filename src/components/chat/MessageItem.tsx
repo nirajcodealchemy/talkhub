@@ -77,7 +77,14 @@ export default function MessageItem({
   const { mutate: saveReaction, isPending: isSavingReaction } =
     useSaveMessageReaction(currentUserId, message.id);
 
-  const quickReactions = suppliedQuickReactions ?? ["👍", "❤️", "😂", "😮", "🙏", "🔥"];
+  const quickReactions = suppliedQuickReactions ?? [
+    "👍",
+    "❤️",
+    "😂",
+    "😮",
+    "🙏",
+    "🔥",
+  ];
   const { data: reactionData } = useMessageReactions(message.id, currentUserId);
   const reactionCounts = reactionData?.counts ?? {};
   const myReactions = reactionData?.myEmojis ?? [];
@@ -94,6 +101,23 @@ export default function MessageItem({
       ? message.content
       : message.attachment_url);
   const t = useTranslations("screen.chat.MessageItem");
+  const replyMediaGroupPreview = repliedMessage?.media_group_reply_preview;
+  const replyMediaGroupLabel = replyMediaGroupPreview
+    ? [
+        replyMediaGroupPreview.photoCount > 0
+          ? t("replyMedia.photos", {
+              count: replyMediaGroupPreview.photoCount,
+            })
+          : null,
+        replyMediaGroupPreview.videoCount > 0
+          ? t("replyMedia.videos", {
+              count: replyMediaGroupPreview.videoCount,
+            })
+          : null,
+      ]
+        .filter((part): part is string => !!part)
+        .join(", ")
+    : null;
   const isRead = !!message.read_at || message.status === "read";
 
   useEffect(() => {
@@ -119,7 +143,7 @@ export default function MessageItem({
 
   const isMixedMediaGroup = Boolean(
     groupMessages?.some((item) => getMessageMediaKind(item) === "image") &&
-      groupMessages?.some((item) => getMessageMediaKind(item) === "video"),
+    groupMessages?.some((item) => getMessageMediaKind(item) === "video"),
   );
   const isImageGroup =
     getMessageMediaKind(message) === "image" &&
@@ -295,7 +319,9 @@ export default function MessageItem({
           quickReactions={quickReactions}
           onReply={() => onReply(message)}
           onDelete={handleOpenDeleteModal}
-          onForward={() => onForward(message, isMediaGroup ? groupMessages : undefined)}
+          onForward={() =>
+            onForward(message, isMediaGroup ? groupMessages : undefined)
+          }
           onDownloadGroup={() => downloadMediaGroup(false)}
           onDownloadGroupAs={() => downloadMediaGroup(true)}
         />
@@ -308,7 +334,9 @@ export default function MessageItem({
               ? "bg-chart-4 text-primary-foreground"
               : "bg-conversation-item-bg text-foreground"
           } ${
-            ["image", "video", "audio"].includes(message.message_type || "")
+            ["image", "video", "audio", "sticker"].includes(
+              message.message_type || "",
+            )
               ? isMediaGroup
                 ? "px-1 py-1 rounded-[12px]"
                 : "px-1 pb-2 pt-1 rounded-[12px]"
@@ -363,18 +391,49 @@ export default function MessageItem({
                         isMine ? "text-white/80" : "text-muted-foreground"
                       }`}
                     >
-                      {message.reply_to_message.message_type === "image"
-                        ? "Photo"
-                        : message.reply_to_message.message_type === "video"
-                          ? "Video"
-                          : message.reply_to_message.message_type === "sticker"
-                            ? "Sticker"
-                            : message.reply_to_message.content || "Attachment"}
+                      {replyMediaGroupLabel ??
+                        (message.reply_to_message.message_type === "image"
+                          ? "Photo"
+                          : message.reply_to_message.message_type === "video"
+                            ? "Video"
+                            : message.reply_to_message.message_type === "sticker"
+                              ? "Sticker"
+                              : message.reply_to_message.content ||
+                                "Attachment")}
                     </p>
                   </div>
 
+                  {replyMediaGroupPreview ? (
+                    <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded bg-black">
+                      {replyMediaGroupPreview.thumbnailUrl &&
+                        (replyMediaGroupPreview.thumbnailType === "image" ? (
+                          <Image
+                            src={replyMediaGroupPreview.thumbnailUrl}
+                            alt=""
+                            height={48}
+                            width={48}
+                            className="h-12 w-12 object-cover"
+                          />
+                        ) : (
+                          <video
+                            src={replyMediaGroupPreview.thumbnailUrl}
+                            preload="metadata"
+                            muted
+                            aria-hidden="true"
+                            className="h-12 w-12 object-cover"
+                          />
+                        ))}
+                      {replyMediaGroupPreview.thumbnailType === "video" && (
+                        <span className="absolute inset-0 flex items-center justify-center text-xs text-white">
+                          ▶
+                        </span>
+                      )}
+                    </div>
+                  ) : null}
+
                   {/* Replied image preview */}
-                  {message.reply_to_message.message_type === "image" && (
+                  {!replyMediaGroupPreview &&
+                    message.reply_to_message.message_type === "image" && (
                     <div className="h-12 w-12 shrink-0 overflow-hidden rounded">
                       {repliedMessage?.message_type === "image" &&
                         repliedMessage.attachment_url && (
@@ -387,10 +446,11 @@ export default function MessageItem({
                           />
                         )}
                     </div>
-                  )}
+                    )}
 
                   {/* Replied video preview */}
-                  {message.reply_to_message.message_type === "video" && (
+                  {!replyMediaGroupPreview &&
+                    message.reply_to_message.message_type === "video" && (
                     <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded bg-black">
                       {repliedMessage?.message_type === "video" &&
                         repliedMessage.attachment_url && (
@@ -406,7 +466,7 @@ export default function MessageItem({
                         ▶
                       </span>
                     </div>
-                  )}
+                    )}
 
                   {/* Replied sticker preview */}
                   {message.reply_to_message.message_type === "sticker" && (
@@ -433,16 +493,17 @@ export default function MessageItem({
                 <p className="mb-1 text-xs italic opacity-70">Forwarded</p>
               )}
               {/* Image message */}
-              {getMessageMediaKind(message) === "image" && !isMixedMediaGroup && (
-                <MessageImageGallery
-                  isMine={isMine}
-                  message={message}
-                  groupMessages={groupMessages}
-                  onRequestDeleteImage={(imageId) =>
-                    handleOpenDeleteModal([imageId])
-                  }
-                />
-              )}
+              {getMessageMediaKind(message) === "image" &&
+                !isMixedMediaGroup && (
+                  <MessageImageGallery
+                    isMine={isMine}
+                    message={message}
+                    groupMessages={groupMessages}
+                    onRequestDeleteImage={(imageId) =>
+                      handleOpenDeleteModal([imageId])
+                    }
+                  />
+                )}
               {(message.message_type === "sticker" ||
                 message.message_type === "gif") && (
                 <div className="max-w-[220px]">
@@ -475,17 +536,18 @@ export default function MessageItem({
                   onVideoFullscreenStart={onVideoFullscreenStart}
                 />
               )}
-              {getMessageMediaKind(message) === "video" && !isMixedMediaGroup && (
-                <MessageVideoGallery
-                  message={message}
-                  groupMessages={groupMessages}
-                  isMine={isMine}
-                  onRequestDeleteAttachment={(attachmentId) =>
-                    handleOpenDeleteModal([attachmentId])
-                  }
-                  onVideoFullscreenStart={onVideoFullscreenStart}
-                />
-              )}
+              {getMessageMediaKind(message) === "video" &&
+                !isMixedMediaGroup && (
+                  <MessageVideoGallery
+                    message={message}
+                    groupMessages={groupMessages}
+                    isMine={isMine}
+                    onRequestDeleteAttachment={(attachmentId) =>
+                      handleOpenDeleteModal([attachmentId])
+                    }
+                    onVideoFullscreenStart={onVideoFullscreenStart}
+                  />
+                )}
               {message.message_type === "audio" && (
                 <MessageMediaPreview
                   message={message}

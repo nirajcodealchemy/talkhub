@@ -3,7 +3,12 @@
 import MessageItem from "./MessageItem";
 import { useTranslations } from "next-intl";
 import { ArrowDown, Loader2 } from "lucide-react";
-import { ChatMessage, GroupMember, MessageListProps, RenderMessage } from "@/src/types";
+import {
+  ChatMessage,
+  GroupMember,
+  MessageListProps,
+  RenderMessage,
+} from "@/src/types";
 import { useLayoutEffect, useMemo, useRef, useEffect, useState } from "react";
 import { useMyTopReactions } from "@/src/hooks/useMessageReaction";
 
@@ -148,7 +153,10 @@ export default function MessageList({
         return;
       }
 
-      if (getGroupedMediaType(message) !== null && message.is_deleted_for_everyone) {
+      if (
+        getGroupedMediaType(message) !== null &&
+        message.is_deleted_for_everyone
+      ) {
         const deletedGroupId = message.media_group_id;
         if (deletedGroupId) {
           if (processedGroups.has(deletedGroupId)) return;
@@ -184,10 +192,9 @@ export default function MessageList({
         return;
       }
 
-      const groupId =
-        getGroupedMediaType(message)
-          ? message.media_group_id
-          : null;
+      const groupId = getGroupedMediaType(message)
+        ? message.media_group_id
+        : null;
 
       if (!groupId) {
         result.push({
@@ -478,7 +485,7 @@ export default function MessageList({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className={`h-full min-h-0 overflow-y-clip chat-scrollbar bg-muted px-5 py-5 sm:px-3`}
+        className={`h-full min-h-0 overflow-y-clip overflow-x-hidden chat-scrollbar bg-muted py-5 px-3`}
       >
         <div
           ref={contentRef}

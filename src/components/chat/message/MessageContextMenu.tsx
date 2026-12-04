@@ -446,7 +446,8 @@ export default function MessageContextMenu({
               )}
 
               {["video", "audio"].includes(message.message_type ?? "") &&
-                canDownloadAttachment && !isMediaGroup && (
+                canDownloadAttachment &&
+                !isMediaGroup && (
                   <button
                     type="button"
                     disabled={isDownloading}
@@ -485,7 +486,7 @@ export default function MessageContextMenu({
                     setIsOpen(false);
                     onEdit();
                   }}
-                  className="flex w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-accent"
+                  className="flex w-full cursor-pointer cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-accent"
                 >
                   <Pencil size={16} />
                   {t("edit")}

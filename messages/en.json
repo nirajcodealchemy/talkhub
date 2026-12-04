@@ -152,8 +152,10 @@
           "sticker": "Sticker",
           "gif": "GIF",
           "photo": "Photo",
+          "photos": "{count, plural, one {# Photo} other {# Photos}}",
           "audio": "Audio",
           "video": "Video",
+          "videos": "{count, plural, one {# Video} other {# Videos}}",
           "attachment": "Attachment",
           "deleted": "This message was deleted",
           "deletedForMe": "You deleted this message"
@@ -185,6 +187,10 @@
         "moreMessageOptions": "More message options",
         "youDeletedThisMessage": "You deleted this message",
         "thisMessageWasDeleted": "This message was deleted",
+        "replyMedia": {
+          "photos": "{count, plural, one {# Photo} other {# Photos}}",
+          "videos": "{count, plural, one {# Video} other {# Videos}}"
+        },
         "replies": "{count, plural, one {# Reply} other {# Replies}}"
       },
       "DeleteMessageModal": {

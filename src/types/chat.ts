@@ -10,6 +10,14 @@ export type MessageType =
   | "sticker"
   | undefined;
 
+export type MediaGroupReplyPreview = {
+  photoCount: number;
+  videoCount: number;
+  thumbnailType: "image" | "video";
+  thumbnailUrl: string | null;
+  thumbnailPath?: string | null;
+};
+
 export type ChatMessage = {
   direction: string;
   from_me: boolean;
@@ -41,6 +49,7 @@ export type ChatMessage = {
   forwarded_from_id?: string | null;
   is_deleted_for_everyone?: boolean;
   reply_to_message?: ChatMessage | null;
+  media_group_reply_preview?: MediaGroupReplyPreview | null;
   status?: "sent" | "delivered" | "read";
   sender_profile?: MessageSenderProfile | null;
 };
@@ -171,6 +180,7 @@ export type ChatWindowProps = {
     caption?: string,
     replyToId?: string | null,
   ) => void | Promise<void>;
+  onUploadBatchChange?: (active: boolean) => void;
   onClearComposerReady?: (clear: (() => void) | null) => void;
   onSend: (
     message: string,
@@ -241,6 +251,7 @@ export type MessageInputProps = {
     caption?: string,
     replyToId?: string | null,
   ) => void | Promise<void>;
+  onUploadBatchChange?: (active: boolean) => void;
   onClearComposerReady?: (clear: (() => void) | null) => void;
   onSend: (
     content: string,

@@ -19,6 +19,7 @@ import {
   getSignedAttachmentUrl,
   getSignedAttachmentUrls,
 } from "@/src/utils/signedAttachmentUrls";
+import { buildMediaGroupReplyPreview } from "@/src/utils/mediaGroupReplyPreview";
 
 export function useCreateDirectConversation() {
   const supabase = createClient();
@@ -134,9 +135,57 @@ export function useMessages(conversationId: string, currentUserId?: string) {
         repliedMessages = (replyRows ?? []) as MessageWithDeletion[];
       }
 
+      // Replies and visible page messages may point at media groups. Reuse a
+      // cached full group where available, then fetch all missing groups in
+      // one request instead of querying once per reply.
       const relatedMessages = [...fetchedMessages, ...repliedMessages];
+      const mediaGroupIds = [
+        ...new Set(
+          relatedMessages
+            .map((message) => message.media_group_id)
+            .filter((id): id is string => !!id),
+        ),
+      ];
+      const mediaGroupRowsById = new Map<string, MessageWithDeletion[]>();
+      const missingMediaGroupIds: string[] = [];
+      for (const groupId of mediaGroupIds) {
+        const cachedGroup = queryClient.getQueryData<MessageWithDeletion[]>([
+          "media-group-reply",
+          conversationId,
+          groupId,
+        ]);
+        if (cachedGroup) mediaGroupRowsById.set(groupId, cachedGroup);
+        else missingMediaGroupIds.push(groupId);
+      }
+
+      if (missingMediaGroupIds.length > 0) {
+        const { data: groupRows, error: groupError } = await supabase
+          .from("messages")
+          .select("*, message_deletions(message_id)")
+          .eq("conversation_id", conversationId)
+          .in("media_group_id", missingMediaGroupIds)
+          .order("media_group_order", { ascending: true, nullsFirst: false })
+          .order("created_at", { ascending: true });
+        if (groupError) throw groupError;
+
+        for (const groupId of missingMediaGroupIds) {
+          const rowsForGroup = ((groupRows ?? []) as MessageWithDeletion[]).filter(
+            (row) => row.media_group_id === groupId,
+          );
+          mediaGroupRowsById.set(groupId, rowsForGroup);
+          queryClient.setQueryData(
+            ["media-group-reply", conversationId, groupId],
+            rowsForGroup,
+          );
+        }
+      }
+
+      const relatedDeletionRows = [
+        ...relatedMessages,
+        ...[...mediaGroupRowsById.values()].flat(),
+      ];
       const relatedMessagesById = new Map(
-        relatedMessages.map((message) => [message.id, message]),
+        relatedDeletionRows.map((message) => [message.id, message]),
       );
 
       // Record both positive and negative deletion results. Realtime deletion
@@ -158,6 +207,13 @@ export function useMessages(conversationId: string, currentUserId?: string) {
           hiddenIds.add(message.id);
         }
       }
+
+      const groupPreviewWithoutUrls = new Map(
+        [...mediaGroupRowsById].map(([groupId, rows]) => [
+          groupId,
+          buildMediaGroupReplyPreview(rows, hiddenIds, new Map()),
+        ]),
+      );
 
       // Prefer the shared profile cache, then current conversation member
       // metadata. Only query profiles that cannot be resolved from either.
@@ -236,14 +292,19 @@ export function useMessages(conversationId: string, currentUserId?: string) {
       });
       const attachmentPaths = [
         ...new Set(
-          [...messages, ...cleanedReplies]
-            .filter(
-              (message) =>
-                message.attachment_path &&
-                !message.is_deleted_for_everyone &&
-                !hiddenIds.has(message.id),
-            )
-            .map((message) => message.attachment_path as string),
+          [
+            ...[...messages, ...cleanedReplies]
+              .filter(
+                (message) =>
+                  message.attachment_path &&
+                  !message.is_deleted_for_everyone &&
+                  !hiddenIds.has(message.id),
+              )
+              .map((message) => message.attachment_path as string),
+            ...[...groupPreviewWithoutUrls.values()]
+              .map((preview) => preview?.thumbnailPath)
+              .filter((path): path is string => !!path),
+          ],
         ),
       ];
       const attachmentUrls = await getSignedAttachmentUrls(
@@ -266,6 +327,13 @@ export function useMessages(conversationId: string, currentUserId?: string) {
                 ? (attachmentUrls.get(message.attachment_path) ?? null)
                 : null,
             sender_profile: senderMap.get(message.sender_id) ?? null,
+            media_group_reply_preview: message.media_group_id
+              ? buildMediaGroupReplyPreview(
+                  mediaGroupRowsById.get(message.media_group_id) ?? [],
+                  hiddenIds,
+                  attachmentUrls,
+                )
+              : null,
           },
         ]),
       );
@@ -282,6 +350,13 @@ export function useMessages(conversationId: string, currentUserId?: string) {
             : null,
         reply_to_message: message.reply_to_id
           ? (replyMessageMap.get(message.reply_to_id) ?? null)
+          : null,
+        media_group_reply_preview: message.media_group_id
+          ? buildMediaGroupReplyPreview(
+              mediaGroupRowsById.get(message.media_group_id) ?? [],
+              hiddenIds,
+              attachmentUrls,
+            )
           : null,
       }));
     },
@@ -685,6 +760,19 @@ function generateGroupId(): string {
 }
 
 type GroupMediaType = "image" | "video" | "mixed";
+type MediaGroupInsert = {
+  conversation_id: string;
+  sender_id: string;
+  content: string;
+  message_type: "image" | "video";
+  reply_to_id: string | null;
+  attachment_path: string;
+  attachment_name: string;
+  attachment_type: string;
+  attachment_size: number;
+  media_group_id: string;
+  media_group_order: number;
+};
 
 function inferGroupedMediaType(file: File): "image" | "video" {
   const mimeType = file.type.toLowerCase();
@@ -720,7 +808,12 @@ export function useSendImageGroup(mediaType: GroupMediaType = "image") {
       files: File[];
       caption?: string;
       replyToId?: string | null;
-      onProgress?: (uploadedBytes: number, totalBytes: number) => void;
+      onProgress?: (
+        uploadedBytes: number,
+        totalBytes: number,
+        currentFile: File | null,
+        currentFileUploadedBytes: number,
+      ) => void;
     }) => {
       const {
         data: { session },
@@ -744,15 +837,15 @@ export function useSendImageGroup(mediaType: GroupMediaType = "image") {
 
       const uploadedPaths: string[] = [];
       const fileProgress = files.map(() => 0);
-      const totalSize =
-        mediaType === "mixed"
-          ? files.reduce(
-              (total, file) =>
-                total +
-                (inferGroupedMediaType(file) === "video" ? file.size : 0),
-              0,
-            )
-          : files.reduce((total, file) => total + file.size, 0);
+      const totalSize = files.reduce((total, file) => total + file.size, 0);
+      const reportProgress = (currentFile: File | null, fileBytes = 0) => {
+        onProgress?.(
+          fileProgress.reduce((sum, value) => sum + value, 0),
+          totalSize,
+          currentFile,
+          fileBytes,
+        );
+      };
 
       const hasVideoUploads =
         mediaType === "video" ||
@@ -763,17 +856,21 @@ export function useSendImageGroup(mediaType: GroupMediaType = "image") {
       }
 
       try {
-        const uploadResults = await Promise.allSettled(
-          files.map(async (file, index) => {
+        const rows: MediaGroupInsert[] = [];
+        const failedUploads: { file: File; reason: unknown }[] = [];
+
+        for (const [index, file] of files.entries()) {
+          // The UI switches to this file before its storage request starts.
+          reportProgress(file, fileProgress[index]);
+
+          try {
             const fileMediaType =
               mediaType === "mixed" ? inferGroupedMediaType(file) : mediaType;
             const safeFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-
             const randomId = Array.from(
               crypto.getRandomValues(new Uint8Array(16)),
               (byte) => byte.toString(16).padStart(2, "0"),
             ).join("");
-
             const filePath = `${conversationId}/${user.id}/${randomId}-${safeFileName}`;
 
             if (fileMediaType === "video") {
@@ -788,7 +885,6 @@ export function useSendImageGroup(mediaType: GroupMediaType = "image") {
                     authorization: `Bearer ${session.access_token}`,
                     apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "",
                   },
-
                   metadata: {
                     bucketName: "chat-attachments",
                     objectName: filePath,
@@ -799,10 +895,7 @@ export function useSendImageGroup(mediaType: GroupMediaType = "image") {
                   retryDelays: [0, 1000, 3000, 5000],
                   onProgress: (uploadedBytes) => {
                     fileProgress[index] = uploadedBytes;
-                    onProgress?.(
-                      fileProgress.reduce((sum, value) => sum + value, 0),
-                      totalSize,
-                    );
+                    reportProgress(file, uploadedBytes);
                   },
                   onError: reject,
                   onSuccess: () => resolve(),
@@ -820,9 +913,9 @@ export function useSendImageGroup(mediaType: GroupMediaType = "image") {
               if (uploadError) throw uploadError;
             }
 
+            fileProgress[index] = file.size;
             uploadedPaths.push(filePath);
-
-            return {
+            rows.push({
               conversation_id: conversationId,
               sender_id: user.id,
               content: index === 0 ? caption.trim() : "",
@@ -834,18 +927,23 @@ export function useSendImageGroup(mediaType: GroupMediaType = "image") {
               attachment_size: file.size,
               media_group_id: mediaGroupId,
               media_group_order: index,
-            };
-          }),
-        );
+            });
+          } catch (reason) {
+            failedUploads.push({ file, reason });
+          }
+        }
 
-        const failedUpload = uploadResults.find(
-          (result): result is PromiseRejectedResult =>
-            result.status === "rejected",
-        );
-        if (failedUpload) throw failedUpload.reason;
-        const rows = uploadResults.flatMap((result) =>
-          result.status === "fulfilled" ? [result.value] : [],
-        );
+        if (failedUploads.length > 0) {
+          const { file, reason } = failedUploads[0];
+          const message = reason instanceof Error ? reason.message : "Upload failed.";
+          throw Object.assign(new Error(`${file.name}: ${message}`, { cause: reason }), {
+            file,
+          });
+        }
+
+        // All files have transferred; stop presenting the last completed file
+        // as active while the grouped message rows are being inserted.
+        reportProgress(null);
 
         const { data, error } = await supabase
           .from("messages")
@@ -894,6 +992,11 @@ export function useSendImageGroup(mediaType: GroupMediaType = "image") {
           return new Map<string, string>();
         },
       );
+      const mediaGroupReplyPreview = buildMediaGroupReplyPreview(
+        orderedRows,
+        new Set(),
+        attachmentUrls,
+      );
 
       for (const [index, row] of orderedRows.entries()) {
         const message: ChatMessage = {
@@ -906,6 +1009,7 @@ export function useSendImageGroup(mediaType: GroupMediaType = "image") {
             ? (attachmentUrls.get(row.attachment_path) ?? null)
             : null,
           reply_to_message: index === 0 ? replyToMessage : null,
+          media_group_reply_preview: mediaGroupReplyPreview,
           deleted_for_me: false,
           read_at: row.read_at ?? null,
           delivered_at: row.delivered_at ?? null,
@@ -1440,11 +1544,29 @@ export function useForwardMessage() {
         },
       );
 
+      const mediaGroupPreviews = new Map<string, ReturnType<typeof buildMediaGroupReplyPreview>>();
+      const messagesByMediaGroup = new Map<string, ChatMessage[]>();
+      for (const message of messages) {
+        if (!message.media_group_id) continue;
+        const key = `${message.conversation_id}:${message.media_group_id}`;
+        const group = messagesByMediaGroup.get(key) ?? [];
+        group.push(message);
+        messagesByMediaGroup.set(key, group);
+      }
+      for (const [key, group] of messagesByMediaGroup) {
+        mediaGroupPreviews.set(
+          key,
+          buildMediaGroupReplyPreview(group, new Set(), urls),
+        );
+      }
+
       const enrichedMessages = messages.map((row) => {
-        const direction = "outgoing";
+        const mediaGroupKey = row.media_group_id
+          ? `${row.conversation_id}:${row.media_group_id}`
+          : null;
         return {
           ...row,
-          direction,
+          direction: "outgoing",
           from_me: true,
           is_own: true,
           sender_profile:
@@ -1456,6 +1578,9 @@ export function useForwardMessage() {
             ? (urls.get(row.attachment_path) ?? null)
             : null,
           reply_to_message: null,
+          media_group_reply_preview: mediaGroupKey
+            ? (mediaGroupPreviews.get(mediaGroupKey) ?? null)
+            : null,
           deleted_for_me: false,
           status: row.read_at ? "read" : row.delivered_at ? "delivered" : "sent",
         } satisfies ChatMessage;

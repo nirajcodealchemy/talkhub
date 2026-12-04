@@ -26,15 +26,18 @@ import {
 
 export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   const [mediaUpload, setMediaUpload] = useState<{
-    file: File;
+    file: File | null;
     uploaded: number;
     total: number;
+    fileUploaded: number;
     error: string | null;
-    kind?: "video" | "audio";
+    kind?: "video" | "audio" | "image" | "file";
     replyToId?: string | null;
     retry?: () => Promise<void>;
   } | null>(null);
   const mediaUploadLock = useRef(false);
+  const uploadBatchRef = useRef(false);
+  const uploadBatchFailedRef = useRef(false);
   const forwardSubmissionLock = useRef(false);
   const clearComposerRef = useRef<(() => void) | null>(null);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
@@ -86,6 +89,14 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
   const messageInputRef = useRef<HTMLTextAreaElement>(null);
   const handleClearComposerReady = useCallback((clear: (() => void) | null) => {
     clearComposerRef.current = clear;
+  }, []);
+  const handleUploadBatchChange = useCallback((active: boolean) => {
+    uploadBatchRef.current = active;
+    if (active) {
+      uploadBatchFailedRef.current = false;
+      return;
+    }
+    if (!uploadBatchFailedRef.current) setMediaUpload(null);
   }, []);
 
   useEffect(() => {
@@ -332,16 +343,19 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
     const isAudio =
       file.type.startsWith("audio/") ||
       ["mp3", "m4a", "aac", "wav", "ogg", "oga", "flac"].includes(ext);
+    const showUploadModal = isVideo || isAudio || uploadBatchRef.current;
+    const kind = isVideo ? "video" : isAudio ? "audio" : "file";
     if (mediaUploadLock.current) return;
     mediaUploadLock.current = true;
     let uploadedBytes = 0;
-    if (isVideo || isAudio)
+    if (showUploadModal)
       setMediaUpload({
         file,
         uploaded: 0,
         total: file.size,
+        fileUploaded: 0,
         error: null,
-        kind: isVideo ? "video" : "audio",
+        kind,
         replyToId,
       });
 
@@ -352,31 +366,46 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
         replyToId,
         onProgress: (uploaded, total) => {
           uploadedBytes = uploaded;
-          if (isVideo || isAudio) {
+          if (showUploadModal) {
             setMediaUpload({
               file,
               uploaded,
               total,
+              fileUploaded: uploaded,
               error: null,
-              kind: isVideo ? "video" : "audio",
+              kind,
               replyToId,
             });
           }
         },
       });
-      if (isVideo || isAudio) setMediaUpload(null);
+      uploadedBytes = file.size;
+      if (showUploadModal) {
+        setMediaUpload({
+          file,
+          uploaded: file.size,
+          total: file.size,
+          fileUploaded: file.size,
+          error: null,
+          kind,
+          replyToId,
+        });
+        if (!uploadBatchRef.current) setMediaUpload(null);
+      }
     } catch (error) {
       console.error("Attachment upload failed:", error);
-      if (isVideo || isAudio) {
+      if (showUploadModal) {
+        uploadBatchFailedRef.current = true;
         setMediaUpload({
           file,
           uploaded: uploadedBytes,
           total: file.size,
+          fileUploaded: uploadedBytes,
           error:
             error instanceof Error
               ? error.message
               : "Upload failed. Please try again.",
-          kind: isVideo ? "video" : "audio",
+          kind,
           replyToId,
         });
       }
@@ -392,7 +421,23 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
     caption?: string,
     replyToId?: string | null,
   ) {
-    if (!selectedId || files.length === 0) return;
+    if (!selectedId || files.length === 0 || mediaUploadLock.current) return;
+    mediaUploadLock.current = true;
+    const showUploadModal = files.length > 1 || uploadBatchRef.current;
+    const total = files.reduce((sum, file) => sum + file.size, 0);
+    let uploaded = 0;
+    let activeFile: File | null = files[0];
+    let activeFileUploaded = 0;
+    if (showUploadModal)
+      setMediaUpload({
+        file: files[0],
+        uploaded: 0,
+        total,
+        fileUploaded: 0,
+        error: null,
+        kind: "image",
+        replyToId,
+      });
 
     try {
       await sendImageGroup({
@@ -400,10 +445,48 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
         files,
         caption,
         replyToId,
+        onProgress: (loaded, allBytes, currentFile, currentFileUploaded) => {
+          uploaded = loaded;
+          activeFile = currentFile;
+          activeFileUploaded = currentFileUploaded;
+          if (showUploadModal)
+            setMediaUpload({
+              file: currentFile,
+              uploaded: loaded,
+              total: allBytes,
+              fileUploaded: currentFileUploaded,
+              error: null,
+              kind: "image",
+              replyToId,
+            });
+        },
       });
+      if (showUploadModal && !uploadBatchRef.current) setMediaUpload(null);
     } catch (error) {
       console.error("Image group upload failed:", error);
+      if (!showUploadModal) throw error;
+      uploadBatchFailedRef.current = true;
+      const failedFile =
+        error && typeof error === "object" && "file" in error &&
+        error.file instanceof File
+          ? error.file
+          : activeFile ?? files[0];
+      setMediaUpload({
+        file: failedFile,
+        uploaded,
+        total,
+        fileUploaded: failedFile === activeFile ? activeFileUploaded : 0,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Image upload failed. Please try again.",
+        kind: "image",
+        replyToId,
+        retry: () => handleAttachments(files, caption, replyToId),
+      });
       throw error;
+    } finally {
+      mediaUploadLock.current = false;
     }
   }
 
@@ -417,10 +500,13 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
     mediaUploadLock.current = true;
     const total = files.reduce((sum, file) => sum + file.size, 0);
     let uploaded = 0;
+    let activeFile: File | null = files[0];
+    let activeFileUploaded = 0;
     setMediaUpload({
       file: files[0],
       uploaded: 0,
       total,
+      fileUploaded: 0,
       error: null,
       kind: "video",
       replyToId,
@@ -432,25 +518,35 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
         files,
         caption,
         replyToId,
-        onProgress: (loaded, allBytes) => {
+        onProgress: (loaded, allBytes, currentFile, currentFileUploaded) => {
           uploaded = loaded;
+          activeFile = currentFile;
+          activeFileUploaded = currentFileUploaded;
           setMediaUpload({
-            file: files[0],
+            file: currentFile,
             uploaded: loaded,
             total: allBytes,
+            fileUploaded: currentFileUploaded,
             error: null,
             kind: "video",
             replyToId,
           });
         },
       });
-      setMediaUpload(null);
+      if (!uploadBatchRef.current) setMediaUpload(null);
     } catch (error) {
       console.error("Video group upload failed:", error);
+      uploadBatchFailedRef.current = true;
+      const failedFile =
+        error && typeof error === "object" && "file" in error &&
+        error.file instanceof File
+          ? error.file
+          : activeFile ?? files[0];
       setMediaUpload({
-        file: files[0],
+        file: failedFile,
         uploaded,
         total,
+        fileUploaded: failedFile === activeFile ? activeFileUploaded : 0,
         error:
           error instanceof Error
             ? error.message
@@ -474,10 +570,13 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
     mediaUploadLock.current = true;
     const total = files.reduce((sum, file) => sum + file.size, 0);
     let uploaded = 0;
+    let activeFile: File | null = files[0];
+    let activeFileUploaded = 0;
     setMediaUpload({
       file: files[0],
       uploaded: 0,
       total,
+      fileUploaded: 0,
       error: null,
       kind: "video",
       replyToId,
@@ -489,30 +588,52 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
         files,
         caption,
         replyToId,
-        onProgress: (loaded, allBytes) => {
+        onProgress: (loaded, allBytes, currentFile, currentFileUploaded) => {
           uploaded = loaded;
+          activeFile = currentFile;
+          activeFileUploaded = currentFileUploaded;
+          const currentFileExtension =
+            currentFile?.name.split(".").pop()?.toLowerCase() ?? "";
+          const isVideo =
+            currentFile?.type.startsWith("video/") ||
+            ["mp4", "m4v", "mov", "webm", "ogv"].includes(
+              currentFileExtension,
+            );
           setMediaUpload({
-            file: files[0],
+            file: currentFile,
             uploaded: loaded,
             total: allBytes,
+            fileUploaded: currentFileUploaded,
             error: null,
-            kind: "video",
+            kind: currentFile ? (isVideo ? "video" : "image") : "file",
             replyToId,
           });
         },
       });
-      setMediaUpload(null);
+      if (!uploadBatchRef.current) setMediaUpload(null);
     } catch (error) {
       console.error("Mixed media group upload failed:", error);
+      uploadBatchFailedRef.current = true;
+      const failedFile =
+        error && typeof error === "object" && "file" in error &&
+        error.file instanceof File
+          ? error.file
+          : activeFile ?? files[0];
       setMediaUpload({
-        file: files[0],
+        file: failedFile,
         uploaded,
         total,
+        fileUploaded: failedFile === activeFile ? activeFileUploaded : 0,
         error:
           error instanceof Error
             ? error.message
             : "Media upload failed. Please try again.",
-        kind: "video",
+        kind:
+          failedFile.type.startsWith("video/")
+            ? "video"
+            : failedFile.type.startsWith("image/")
+              ? "image"
+              : "file",
         replyToId,
         retry: () => handleMixedMediaAttachments(files, caption, replyToId),
       });
@@ -631,6 +752,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
             onAttachments={handleAttachments}
             onVideoAttachments={handleVideoAttachments}
             onMixedMediaAttachments={handleMixedMediaAttachments}
+            onUploadBatchChange={handleUploadBatchChange}
             onClearComposerReady={handleClearComposerReady}
             onLoadOlder={() => fetchNextPage()}
             isLoadingOlder={isFetchingNextPage}
@@ -676,9 +798,10 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
         upload={mediaUpload}
         onRetry={() => {
           if (!mediaUpload) return;
+          if (!mediaUpload.retry && !mediaUpload.file) return;
           const retry = mediaUpload.retry
             ? mediaUpload.retry()
-            : handleAttachment(mediaUpload.file, mediaUpload.replyToId);
+            : handleAttachment(mediaUpload.file!, mediaUpload.replyToId);
           void retry.then(() => clearComposerRef.current?.()).catch(() => {});
         }}
         onClose={() => setMediaUpload(null)}
