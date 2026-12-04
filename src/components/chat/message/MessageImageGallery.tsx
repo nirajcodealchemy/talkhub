@@ -15,6 +15,11 @@ import {
 import type { ChatMessage, MessageImageGalleryProps } from "@/src/types";
 import { refreshAttachmentUrl } from "./attachmentDownload";
 import {
+  getAttachmentAvailabilityKey,
+  markAttachmentUnavailable,
+  useUnavailableAttachments,
+} from "@/src/utils/attachmentAvailability";
+import {
   downloadMediaForViewing,
   getAttachmentMediaKey,
   getMediaDownloadState,
@@ -48,21 +53,36 @@ export default function MessageImageGallery({
   );
   const refreshAttempts = useRef(new Set<string>());
 
-  const images = useMemo(
+  const candidateImages = useMemo(
     () =>
       isImageAttachment(message) && groupMessages && groupMessages.length > 1
         ? groupMessages
         : [message],
     [message, groupMessages],
   );
+  const unavailableAttachments = useUnavailableAttachments(
+    candidateImages.map(getAttachmentAvailabilityKey),
+  );
+  const images = useMemo(
+    () =>
+      candidateImages.filter(
+        (image) =>
+          !unavailableAttachments.has(getAttachmentAvailabilityKey(image)) &&
+          Boolean(image.attachment_path || image.attachment_url),
+      ),
+    [candidateImages, unavailableAttachments],
+  );
+  const groupCaption =
+    candidateImages.find((image) => image.content?.trim())?.content ?? "";
   const mediaStates = useAttachmentMediaStates(
     images.map(getAttachmentMediaKey),
   );
+  void mediaStates;
 
   const isImageGroup = images.length > 1;
   const visibleImages = images.slice(0, 4);
   const remainingCount = images.length - visibleImages.length;
-  const caption = images.find((image) => image.content?.trim())?.content ?? "";
+  const caption = groupCaption;
   const currentViewerImageIndex =
     activeImageIndex === null || images.length === 0
       ? null
@@ -73,11 +93,18 @@ export default function MessageImageGallery({
       getMediaDownloadState(getAttachmentMediaKey(image)).localUrl ||
       refreshedUrls[image.id] ||
       image.attachment_url,
-    [refreshedUrls, mediaStates],
+    [refreshedUrls],
   );
 
   const refreshImageUrl = useCallback(async (image: ChatMessage) => {
-    if (!image.attachment_path || refreshAttempts.current.has(image.id)) return;
+    if (!image.attachment_path) {
+      markAttachmentUnavailable(getAttachmentAvailabilityKey(image));
+      return;
+    }
+    if (refreshAttempts.current.has(image.id)) {
+      markAttachmentUnavailable(getAttachmentAvailabilityKey(image));
+      return;
+    }
 
     refreshAttempts.current.add(image.id);
     try {
@@ -85,6 +112,7 @@ export default function MessageImageGallery({
       setRefreshedUrls((current) => ({ ...current, [image.id]: url }));
     } catch (error) {
       console.error("Image preview URL refresh failed:", error);
+      markAttachmentUnavailable(getAttachmentAvailabilityKey(image));
     }
   }, []);
 
@@ -165,8 +193,15 @@ export default function MessageImageGallery({
 
   if (!isImageAttachment(message)) return null;
 
-  if (!isImageGroup && !message.attachment_url && !message.attachment_path) {
-    return null;
+  if (images.length === 0) {
+    return (
+      <div>
+        <p role="status" className="rounded-lg px-3 py-2 text-xs text-muted-foreground">
+          {t("attachmentUnavailable")}
+        </p>
+        {groupCaption && <p className="whitespace-pre-wrap break-words px-3 pt-2 text-[14.5px] leading-[1.4]">{groupCaption}</p>}
+      </div>
+    );
   }
 
   const renderDownloadButton = (image: ChatMessage, compact = false) => {

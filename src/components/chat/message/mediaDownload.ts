@@ -1,7 +1,12 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { downloadBlob, refreshAttachmentUrl } from "./attachmentDownload";
+import {
+  AttachmentUnavailableError,
+  downloadBlob,
+  refreshAttachmentUrl,
+} from "./attachmentDownload";
+import { markAttachmentUnavailable } from "@/src/utils/attachmentAvailability";
 import type { ChatMessage } from "@/src/types";
 
 export type MediaDownloadState = {
@@ -133,7 +138,12 @@ export function downloadMediaForViewing(
         sourceUrl = await refreshAttachmentUrl(key);
         response = await fetch(sourceUrl);
       }
-      if (!response?.ok) throw new Error(`Download failed${response ? ` (${response.status})` : "."}`);
+      if (!response?.ok) {
+        markAttachmentUnavailable(key);
+        throw new AttachmentUnavailableError(
+          `Attachment unavailable${response ? ` (${response.status})` : "."}`,
+        );
+      }
 
       const total = Number(response.headers.get("content-length")) || expectedSize;
       let loaded = 0;
@@ -191,6 +201,9 @@ export function downloadMediaForViewing(
       return localUrl;
     } catch (error) {
       const message = error instanceof Error ? error.message : "Download failed. Try again.";
+      if (error instanceof AttachmentUnavailableError || /attachment unavailable/i.test(message)) {
+        markAttachmentUnavailable(key);
+      }
       update(key, { status: "failed", loaded: getMediaDownloadState(key).loaded, total: getMediaDownloadState(key).total, error: message, localUrl: null });
       throw error;
     } finally {

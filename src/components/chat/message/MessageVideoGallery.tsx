@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslations } from "next-intl";
 import {
   ChevronLeft,
   ChevronRight,
@@ -26,6 +27,11 @@ import {
   useAttachmentMediaStates,
 } from "./mediaDownload";
 import { getVideoPreviewStyle } from "./videoPreviewLayout";
+import {
+  getAttachmentAvailabilityKey,
+  markAttachmentUnavailable,
+  useUnavailableAttachments,
+} from "@/src/utils/attachmentAvailability";
 
 type Props = {
   isMine: boolean;
@@ -66,15 +72,30 @@ export default function MessageVideoGallery({
   onVideoFullscreenStart,
   onRequestDeleteAttachment,
 }: Props) {
-  const videos = useMemo(() => {
+  const t = useTranslations("screen.chat.MessageItem");
+  const candidateVideos = useMemo(() => {
     const groupedVideos = groupMessages?.filter(isVideoAttachment) ?? [];
     return groupedVideos.length > 1 ? groupedVideos : [message];
   }, [groupMessages, message]);
+  const unavailableAttachments = useUnavailableAttachments(
+    candidateVideos.map(getAttachmentAvailabilityKey),
+  );
+  const videos = useMemo(
+    () =>
+      candidateVideos.filter(
+        (video) =>
+          !unavailableAttachments.has(getAttachmentAvailabilityKey(video)) &&
+          Boolean(video.attachment_path || video.attachment_url),
+      ),
+    [candidateVideos, unavailableAttachments],
+  );
+  const groupCaption =
+    candidateVideos.find((video) => video.content?.trim())?.content ?? "";
   const isGroup = videos.length > 1;
   const mediaStates = useAttachmentMediaStates(
     videos.map(getAttachmentMediaKey),
   );
-  const caption = videos.find((video) => video.content?.trim())?.content ?? "";
+  const caption = groupCaption;
   const [downloadedUrls, setDownloadedUrls] = useState<Record<string, string>>(
     {},
   );
@@ -123,6 +144,7 @@ export default function MessageVideoGallery({
             thumbnail = await getVideoThumbnail(key, freshUrl);
           } catch (error) {
             console.error("Video thumbnail generation failed:", error);
+            markAttachmentUnavailable(getAttachmentAvailabilityKey(video));
           }
         }
         const generatedThumbnail = thumbnail;
@@ -202,6 +224,13 @@ export default function MessageVideoGallery({
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [activeIndex, moveVideo]);
+
+  if (videos.length === 0) {
+    return <div>
+      <p role="status" className="rounded-lg px-3 py-2 text-xs text-muted-foreground">{t("attachmentUnavailable")}</p>
+      {groupCaption && <p className="whitespace-pre-wrap break-words px-3 pt-2 text-[14.5px] leading-[1.4]">{groupCaption}</p>}
+    </div>;
+  }
 
   const renderLocked = (
     video: ChatMessage,

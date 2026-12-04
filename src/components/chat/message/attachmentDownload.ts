@@ -1,5 +1,12 @@
 import { getSignedAttachmentUrl } from "@/src/utils/signedAttachmentUrls";
 
+export class AttachmentUnavailableError extends Error {
+  constructor(message = "Attachment unavailable.") {
+    super(message);
+    this.name = "AttachmentUnavailableError";
+  }
+}
+
 type WritableFile = {
   write: (data: Blob) => Promise<void>;
   close: () => Promise<void>;
@@ -22,7 +29,10 @@ function safeFilename(filename: string) {
 
 export async function fetchAttachmentBlob(url: string) {
   const response = await fetch(url);
-  if (!response.ok) throw new Error(`Download failed (${response.status}).`);
+  if (!response.ok) {
+    if (response.status === 404) throw new AttachmentUnavailableError();
+    throw new Error(`Download failed (${response.status}).`);
+  }
   return response.blob();
 }
 

@@ -184,6 +184,7 @@
         "moreOptions": "More options",
         "copyMessage": "Copy message",
         "sharedAttachment": "Shared attachment",
+        "attachmentUnavailable": "Attachment unavailable",
         "moreMessageOptions": "More message options",
         "youDeletedThisMessage": "You deleted this message",
         "thisMessageWasDeleted": "This message was deleted",

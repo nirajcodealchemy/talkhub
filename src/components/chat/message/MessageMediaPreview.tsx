@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslations } from "next-intl";
 import type { ChatMessage } from "@/src/types/chat";
 import { refreshAttachmentUrl } from "./attachmentDownload";
 import {
@@ -16,6 +17,11 @@ import {
   useAttachmentMediaStates,
 } from "./mediaDownload";
 import { getVideoPreviewStyle } from "./videoPreviewLayout";
+import {
+  getAttachmentAvailabilityKey,
+  markAttachmentUnavailable,
+  useUnavailableAttachments,
+} from "@/src/utils/attachmentAvailability";
 import {
   CircleAlert,
   Download,
@@ -51,6 +57,7 @@ export default function MessageMediaPreview({
   viewerMode = false,
   onVideoFullscreenStart,
 }: Props) {
+  const t = useTranslations("screen.chat.MessageItem");
   const mediaRef = useRef<HTMLMediaElement | null>(null);
   const viewerMediaRef = useRef<HTMLVideoElement | null>(null);
   const playerId = `${message.id}:inline`;
@@ -99,6 +106,9 @@ export default function MessageMediaPreview({
   const isVideo = message.message_type === "video";
   const isAudio = message.message_type === "audio";
   const mediaKey = getAttachmentMediaKey(message);
+  const availabilityKey = getAttachmentAvailabilityKey(message);
+  const unavailableAttachments = useUnavailableAttachments([mediaKey]);
+  const isUnavailable = unavailableAttachments.has(mediaKey);
   const mediaStates = useAttachmentMediaStates([mediaKey]);
   void mediaStates;
   const audioDownloadState = getMediaDownloadState(mediaKey);
@@ -131,7 +141,12 @@ export default function MessageMediaPreview({
       })
       .catch((error) => {
         console.error("Media preview URL refresh failed:", error);
-        if (!cancelled) setPlaybackError(true);
+        if (!cancelled) {
+          setPlaybackError(true);
+          if (error instanceof Error && /attachment unavailable/i.test(error.message)) {
+            markAttachmentUnavailable(availabilityKey);
+          }
+        }
       })
       .finally(() => {
         if (!cancelled) setIsRefreshing(false);
@@ -140,7 +155,7 @@ export default function MessageMediaPreview({
     return () => {
       cancelled = true;
     };
-  }, [message.attachment_path, message.attachment_url, url]);
+  }, [availabilityKey, message.attachment_path, message.attachment_url, url]);
 
   const handleMediaError = async () => {
     setPlaybackError(true);
@@ -160,6 +175,9 @@ export default function MessageMediaPreview({
       setPlaybackError(false);
     } catch (error) {
       console.error("Media URL refresh failed:", error);
+      if (error instanceof Error && /attachment unavailable/i.test(error.message)) {
+        markAttachmentUnavailable(availabilityKey);
+      }
     } finally {
       setIsRefreshing(false);
     }
@@ -213,6 +231,14 @@ export default function MessageMediaPreview({
       console.error("Could not open fullscreen:", error);
     }
   };
+
+  if (isUnavailable) {
+    return (
+      <p role="status" className="rounded-lg bg-black/5 px-3 py-2 text-xs text-muted-foreground">
+        {t("attachmentUnavailable")}
+      </p>
+    );
+  }
 
   if (!mediaSourceUrl) {
     return (

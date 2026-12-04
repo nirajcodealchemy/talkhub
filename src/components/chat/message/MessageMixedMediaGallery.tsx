@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslations } from "next-intl";
 import {
   ChevronLeft,
   ChevronRight,
@@ -15,6 +16,11 @@ import type { ChatMessage } from "@/src/types";
 import MessageVideoGallery from "./MessageVideoGallery";
 import { getDownloadedVideoUrl } from "./videoDownload";
 import { refreshAttachmentUrl } from "./attachmentDownload";
+import {
+  getAttachmentAvailabilityKey,
+  markAttachmentUnavailable,
+  useUnavailableAttachments,
+} from "@/src/utils/attachmentAvailability";
 import { getVideoThumbnail } from "./videoThumbnail";
 import {
   downloadMediaForViewing,
@@ -50,10 +56,25 @@ export default function MessageMixedMediaGallery({
   onVideoFullscreenStart,
   onRequestDeleteAttachment,
 }: Props) {
-  const items = useMemo(
+  const t = useTranslations("screen.chat.MessageItem");
+  const candidateItems = useMemo(
     () => groupMessages.filter((item) => mediaKind(item) !== null),
     [groupMessages],
   );
+  const unavailableAttachments = useUnavailableAttachments(
+    candidateItems.map(getAttachmentAvailabilityKey),
+  );
+  const items = useMemo(
+    () =>
+      candidateItems.filter(
+        (item) =>
+          !unavailableAttachments.has(getAttachmentAvailabilityKey(item)) &&
+          Boolean(item.attachment_path || item.attachment_url),
+      ),
+    [candidateItems, unavailableAttachments],
+  );
+  const groupCaption =
+    candidateItems.find((item) => item.content?.trim())?.content ?? "";
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const mediaStates = useAttachmentMediaStates(
     items.map(getAttachmentMediaKey),
@@ -62,13 +83,14 @@ export default function MessageMixedMediaGallery({
     Record<string, string>
   >({});
   const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
+  const imageRefreshAttempts = useRef(new Set<string>());
   const currentActiveIndex =
     activeIndex === null || items.length === 0
       ? null
       : Math.min(activeIndex, items.length - 1);
   const activeItem =
     currentActiveIndex === null ? null : items[currentActiveIndex];
-  const caption = items.find((item) => item.content?.trim())?.content ?? "";
+  const caption = groupCaption;
   void mediaStates;
 
   const downloadItem = async (item: ChatMessage) => {
@@ -97,6 +119,9 @@ export default function MessageMixedMediaGallery({
               thumbnail = await getVideoThumbnail(videoKey(item), sourceUrl);
             } catch {
               // A video with no decodable frame uses the video icon fallback.
+              if (item.attachment_path) {
+                markAttachmentUnavailable(getAttachmentAvailabilityKey(item));
+              }
             }
           }
           const generatedThumbnail = thumbnail;
@@ -113,6 +138,7 @@ export default function MessageMixedMediaGallery({
               setImageUrls((current) => ({ ...current, [item.id]: url }));
           } catch (error) {
             console.error("Mixed media image URL refresh failed:", error);
+            markAttachmentUnavailable(getAttachmentAvailabilityKey(item));
           }
         }
       }),
@@ -147,6 +173,17 @@ export default function MessageMixedMediaGallery({
     );
   };
   const visibleItems = items.slice(0, 4);
+
+  if (items.length === 0) {
+    return (
+      <div>
+        <p role="status" className="rounded-lg px-3 py-2 text-xs text-muted-foreground">
+          {t("attachmentUnavailable")}
+        </p>
+        {groupCaption && <p className="whitespace-pre-wrap break-words px-3 pt-2 text-[14.5px] leading-[1.4]">{groupCaption}</p>}
+      </div>
+    );
+  }
 
   return (
     <>
@@ -183,6 +220,16 @@ export default function MessageMixedMediaGallery({
                   <img
                     src={imageUrl}
                     alt={item.attachment_name || "Image"}
+                    onError={() => {
+                      if (!item.attachment_path || imageRefreshAttempts.current.has(item.id)) {
+                        markAttachmentUnavailable(getAttachmentAvailabilityKey(item));
+                        return;
+                      }
+                      imageRefreshAttempts.current.add(item.id);
+                      void refreshAttachmentUrl(item.attachment_path)
+                        .then((url) => setImageUrls((current) => ({ ...current, [item.id]: url })))
+                        .catch(() => markAttachmentUnavailable(getAttachmentAvailabilityKey(item)));
+                    }}
                     className={`h-full w-full object-cover transition-all ${videoUnlocked ? "" : "scale-105 blur-md brightness-50"}`}
                   />
                 ) : (

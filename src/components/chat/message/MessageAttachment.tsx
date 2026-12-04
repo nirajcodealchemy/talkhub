@@ -9,6 +9,12 @@ import {
   downloadAttachment,
   refreshAttachmentUrl,
 } from "./attachmentDownload";
+import { AttachmentUnavailableError } from "./attachmentDownload";
+import {
+  getAttachmentAvailabilityKey,
+  markAttachmentUnavailable,
+  useUnavailableAttachments,
+} from "@/src/utils/attachmentAvailability";
 
 export default function MessageAttachment({
   message,
@@ -27,6 +33,13 @@ export default function MessageAttachment({
     refreshedAttachment.baseUrl === (message.attachment_url ?? null)
       ? refreshedAttachment.url
       : message.attachment_url;
+  const unavailableAttachments = useUnavailableAttachments([
+    getAttachmentAvailabilityKey(message),
+  ]);
+  const isUnavailable = unavailableAttachments.has(
+    getAttachmentAvailabilityKey(message),
+  );
+  const availabilityKey = getAttachmentAvailabilityKey(message);
 
   useEffect(() => {
     if (attachmentUrl || !message.attachment_path) return;
@@ -39,14 +52,22 @@ export default function MessageAttachment({
       )
       .catch((error) => {
         console.error("Attachment preview URL refresh failed:", error);
+        if (error instanceof Error && /attachment unavailable/i.test(error.message)) {
+          markAttachmentUnavailable(availabilityKey);
+        }
       });
-  }, [attachmentUrl, message.attachment_path, message.attachment_url]);
+  }, [attachmentUrl, availabilityKey, message.attachment_path, message.attachment_url]);
 
-  if (
-    message.message_type !== "file" ||
-    (!attachmentUrl && !message.attachment_path)
-  ) {
+  if (message.message_type !== "file") {
     return null;
+  }
+
+  if (isUnavailable || (!attachmentUrl && !message.attachment_path)) {
+    return (
+      <p role="status" className="rounded-lg px-3 py-2 text-xs text-muted-foreground">
+        {t("attachmentUnavailable")}
+      </p>
+    );
   }
 
   const fileName = message.attachment_name || message.content || "File";
@@ -88,6 +109,12 @@ export default function MessageAttachment({
       }
     } catch (error) {
       console.error("Attachment download failed:", error);
+      if (
+        error instanceof AttachmentUnavailableError ||
+        (error instanceof Error && /attachment unavailable/i.test(error.message))
+      ) {
+        markAttachmentUnavailable(availabilityKey);
+      }
       setDownloadError(true);
     } finally {
       setIsDownloading(false);
