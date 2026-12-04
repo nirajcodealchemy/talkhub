@@ -229,9 +229,13 @@ export function useConversations(userId: string) {
 
   // Keep realtime subscriptions aligned with the conversations returned by
   // the query. The realtime hook needs these IDs to subscribe to each chat.
+  const conversationIdSignature = (query.data ?? [])
+    .map((conversation) => conversation.id)
+    .sort()
+    .join("|");
   const conversationIds = useMemo(
-    () => (query.data ?? []).map((conversation) => conversation.id),
-    [query.data],
+    () => (conversationIdSignature ? conversationIdSignature.split("|") : []),
+    [conversationIdSignature],
   );
   useRealtimeConversations(userId, conversationIds);
 

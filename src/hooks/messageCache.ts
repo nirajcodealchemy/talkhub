@@ -96,37 +96,17 @@ export function patchCachedMessageStatus(
   conversationId: string,
   updatedMessage: ChatMessage,
 ) {
-  if (process.env.NODE_ENV === "development") {
-    const cached = queryClient.getQueryData<MessagePages>([
-      "messages",
-      conversationId,
-    ]);
-    console.debug("[read-receipt] message cache target", {
-      messageId: updatedMessage.id,
-      conversationId,
-      queryFound: !!cached,
-      messageFound: !!cached?.pages
-        .flat()
-        .some((message) => message.id === updatedMessage.id),
-      readAt: updatedMessage.read_at,
-    });
-  }
-
   queryClient.setQueryData<MessagePages>(
     ["messages", conversationId],
     (old) => {
       if (!old?.pages) return old;
 
       const mergeStatus = (cachedMessage: ChatMessage) => {
-        const readAt =
-          updatedMessage.read_at !== undefined
-            ? updatedMessage.read_at
-            : (cachedMessage.read_at ?? null);
-
+        // Receipt timestamps are monotonic. A stale Realtime event must not
+        // roll a message back from read/delivered to sent.
+        const readAt = updatedMessage.read_at || cachedMessage.read_at || null;
         const deliveredAt =
-          updatedMessage.delivered_at !== undefined
-            ? updatedMessage.delivered_at
-            : (cachedMessage.delivered_at ?? null);
+          updatedMessage.delivered_at || cachedMessage.delivered_at || null;
 
         return {
           ...cachedMessage,
@@ -170,6 +150,7 @@ export function updateConversationPreview(
     (conversations) =>
       conversations?.map((conversation) => {
         if (conversation.id !== message.conversation_id) return conversation;
+        if (conversation.last_message_id === message.id) return conversation;
 
         const currentTimestamp = conversation.last_message_timestamp
           ? new Date(conversation.last_message_timestamp).getTime()
