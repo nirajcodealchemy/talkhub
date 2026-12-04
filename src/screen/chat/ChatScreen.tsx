@@ -35,6 +35,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
     retry?: () => Promise<void>;
   } | null>(null);
   const mediaUploadLock = useRef(false);
+  const forwardSubmissionLock = useRef(false);
   const clearComposerRef = useRef<(() => void) | null>(null);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [messageToForward, setMessageToForward] = useState<ChatMessage | null>(
@@ -52,7 +53,6 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
     data: dbConversations,
     isLoading,
     isError: conversationsFailed,
-    refetch: refetchConversations,
   } = useConversations(currentUserId);
 
   const conversations = (dbConversations ?? []) as ChatConversation[];
@@ -281,8 +281,6 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
       if (!userId || userId === currentUserId) return;
 
       const conversationId = await createDirectConversation(userId);
-
-      await refetchConversations();
 
       setTypingMembers(null);
       failedReadRequestsRef.current.delete(conversationId);
@@ -547,12 +545,22 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
     recipients: ForwardRecipient[],
     message: ChatMessage,
   ) => {
+    if (forwardSubmissionLock.current) return;
+    forwardSubmissionLock.current = true;
+
     try {
-      const createdDirectConversation = recipients.some(
-        (recipient) => recipient.kind === "user" && !recipient.conversationId,
-      );
+      const uniqueRecipients = [
+        ...new Map(
+          recipients.map((recipient) => [
+            recipient.conversationId
+              ? `conversation:${recipient.conversationId}`
+              : `user:${recipient.userId ?? ""}`,
+            recipient,
+          ]),
+        ).values(),
+      ];
       const targetConversationIds = await Promise.all(
-        recipients.map((recipient) => {
+        uniqueRecipients.map((recipient) => {
           if (recipient.conversationId) return recipient.conversationId;
           if (recipient.kind === "user" && recipient.userId) {
             return createDirectConversation(recipient.userId);
@@ -567,11 +575,7 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
         originalMessages: groupMessagesToForward ?? [message],
       });
 
-      if (createdDirectConversation) {
-        await refetchConversations();
-      }
-
-      if (recipients.length === 1) {
+      if (uniqueRecipients.length === 1) {
         handleSelect(targetConversationIds[0]);
       }
 
@@ -579,6 +583,8 @@ export default function ChatScreen({ currentUserId = "" }: ChatScreenProps) {
       setGroupMessagesToForward(null);
     } catch (error) {
       console.error("Message forwarding failed:", error);
+    } finally {
+      forwardSubmissionLock.current = false;
     }
   };
 

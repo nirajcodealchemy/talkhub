@@ -13,9 +13,7 @@ import {
   X,
 } from "lucide-react";
 import type { ChatMessage, MessageImageGalleryProps } from "@/src/types";
-import {
-  refreshAttachmentUrl,
-} from "./attachmentDownload";
+import { refreshAttachmentUrl } from "./attachmentDownload";
 import {
   downloadMediaForViewing,
   getAttachmentMediaKey,
@@ -319,7 +317,6 @@ export default function MessageImageGallery({
               </p>
             </div>
           )}
-
         </>
       ) : (
         <>

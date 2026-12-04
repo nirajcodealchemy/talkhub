@@ -91,6 +91,69 @@ export function patchCachedMessage(
   );
 }
 
+export function patchConversationMessageDeletion(
+  queryClient: QueryClient,
+  messageIds: string[],
+  update: Pick<
+    ChatMessage,
+    "is_deleted_for_everyone" | "deleted_for_me"
+  >,
+) {
+  const targetIds = new Set(messageIds);
+  if (targetIds.size === 0) return;
+
+  const cachedMessagesById = new Map<string, ChatMessage>();
+  for (const cachedQuery of queryClient.getQueryCache().findAll({
+    queryKey: ["messages"],
+  })) {
+    const data = cachedQuery.state.data as MessagePages | undefined;
+    for (const message of data?.pages?.flat() ?? []) {
+      if (targetIds.has(message.id)) cachedMessagesById.set(message.id, message);
+    }
+  }
+
+  queryClient.setQueriesData<ChatConversation[]>(
+    { queryKey: ["conversations"] },
+    (conversations) =>
+      conversations?.map((conversation) => {
+        const messageId = conversation.last_message_id;
+        if (!messageId || !targetIds.has(messageId)) return conversation;
+
+        const cachedMessage = cachedMessagesById.get(messageId);
+        const deletedForEveryone =
+          update.is_deleted_for_everyone ??
+          cachedMessage?.is_deleted_for_everyone ??
+          conversation.is_deleted_for_everyone;
+        const deletedForMe =
+          update.deleted_for_me ??
+          cachedMessage?.deleted_for_me ??
+          conversation.is_deleted_for_me;
+        const isDeleted = deletedForEveryone || deletedForMe;
+
+        return {
+          ...conversation,
+          last_message: isDeleted
+            ? ""
+            : (cachedMessage?.content ?? conversation.last_message),
+          last_message_type: isDeleted
+            ? "deleted"
+            : (cachedMessage?.message_type ?? conversation.last_message_type),
+          last_message_media_url: isDeleted
+            ? null
+            : (cachedMessage?.sticker_url ?? conversation.last_message_media_url),
+          last_message_read: deletedForEveryone
+            ? false
+            : conversation.last_message_read,
+          last_message_delivered: deletedForEveryone
+            ? false
+            : conversation.last_message_delivered,
+          is_deleted_for_me: deletedForMe,
+          is_deleted_for_everyone: deletedForEveryone,
+        };
+      }),
+  );
+}
+
 export function patchCachedMessageStatus(
   queryClient: QueryClient,
   conversationId: string,

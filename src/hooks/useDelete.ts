@@ -2,8 +2,11 @@
 
 import { createClient } from "../lib";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { ChatConversation } from "../types";
-import { messageDeletionKey, patchCachedMessage } from "./messageCache";
+import {
+  messageDeletionKey,
+  patchCachedMessage,
+  patchConversationMessageDeletion,
+} from "./messageCache";
 
 export function useDeleteMessage() {
   const supabase = createClient();
@@ -110,8 +113,6 @@ export function useDeleteMessage() {
     },
 
     onSuccess: ({ messageIds, mediaGroupId, conversationId, deleteForEveryone, userId }) => {
-      const deletedIds = new Set(messageIds);
-
       if (!deleteForEveryone) {
         for (const id of messageIds) {
           queryClient.setQueryData(messageDeletionKey(id, userId), true);
@@ -132,24 +133,13 @@ export function useDeleteMessage() {
         );
       }
 
-      // Refresh only the conversation summary when this deletion affects its
-      // latest message; otherwise the cached sidebar preview is still valid.
-      const deletedLatestMessage = queryClient
-        .getQueriesData<ChatConversation[]>({ queryKey: ["conversations"] })
-        .some(([, conversations]) =>
-          conversations?.some(
-            (conversation) =>
-              conversation.id === conversationId &&
-              !!conversation.last_message_id &&
-              deletedIds.has(conversation.last_message_id),
-          ),
-        );
-
-      if (deletedLatestMessage) {
-        void queryClient.invalidateQueries({
-          queryKey: ["conversations"],
-        });
-      }
+      patchConversationMessageDeletion(
+        queryClient,
+        messageIds,
+        deleteForEveryone
+          ? { is_deleted_for_everyone: true }
+          : { deleted_for_me: true },
+      );
     },
   });
 }

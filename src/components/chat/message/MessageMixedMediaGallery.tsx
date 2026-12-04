@@ -227,7 +227,7 @@ export default function MessageMixedMediaGallery({
                       ? "Retry download"
                       : "Download attachment"
                   }
-                  className="absolute bottom-2 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/70 px-2.5 py-1.5 text-[11px] font-medium text-white backdrop-blur disabled:cursor-wait disabled:opacity-60"
+                  className="absolute bottom-2 left-1/2 z-10 cursor-pointer flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/70 px-2.5 py-1.5 text-[11px] font-medium text-white backdrop-blur disabled:cursor-wait disabled:opacity-60"
                 >
                   {itemState.status === "downloading" ? (
                     <Loader2 className="animate-spin" size={13} />
